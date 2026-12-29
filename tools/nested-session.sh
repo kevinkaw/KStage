@@ -150,8 +150,105 @@ else print("PROBE FAIL strip did not come back (width " + width + ")");
 EOF
     sed -i "s/__WIDTH__/$STRIP_WIDTH/g" "$work/probeF.js"
 fi
+# Probes G..M (only with MINIMIZE=1): the user minimizes the shown window.
+# The next stage must come up; restoring the minimized window from the taskbar
+# must switch back to its stage; minimizing every shown window one after the
+# other must leave the desktop empty instead of popping earlier ones back up.
+MINIMIZE=${MINIMIZE:-0}
+if [[ $MINIMIZE == 1 ]]; then
+    cat > "$work/probeG.js" <<'EOF'
+function name(w) { return w.captionNormal || w.caption || ""; }
+const w = workspace.activeWindow;
+if (w) { print("PROBE minimize | " + name(w)); w.minimized = true; }
+else print("PROBE FAIL no active window to minimize");
+EOF
+    cat > "$work/probeH.js" <<'EOF'
+function name(w) { return w.captionNormal || w.caption || ""; }
+function kwrites() {
+    return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0);
+}
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+const ks = kwrites();
+const vis = ks.filter(w => !w.minimized && onNormal(w));
+const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
+for (const w of ks) print("PROBE minimize-state | " + name(w) + " minimized=" + w.minimized);
+if (vis.length !== 1) print("PROBE FAIL after minimizing expected 1 visible kwrite, got " + vis.length + " [" + vis.map(name).join(", ") + "]");
+else if (!one || !one.minimized) print("PROBE FAIL one.txt was not minimized");
+else if (vis[0] === one) print("PROBE FAIL one.txt still visible after minimize");
+else {
+    print("PROBE PASS minimize-fallthrough | now showing " + name(vis[0]));
+    one.minimized = false; // taskbar restore of the minimized window
+    print("PROBE restore | " + name(one) + " via taskbar");
+}
+EOF
+    cat > "$work/probeI.js" <<'EOF'
+function name(w) { return w.captionNormal || w.caption || ""; }
+function kwrites() {
+    return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0);
+}
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+const ks = kwrites();
+const vis = ks.filter(w => !w.minimized && onNormal(w));
+const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
+const others = ks.filter(w => w !== one);
+if (vis.length === 1 && vis[0] === one && !one.minimized && others.every(w => w.minimized || !onNormal(w)))
+    print("PROBE PASS minimize-restore");
+else
+    print("PROBE FAIL after taskbar restore expected only one.txt visible, got [" + vis.map(name).join(", ") + "]");
+EOF
+    cat > "$work/probeJ.js" <<'EOF'
+function name(w) { return w.captionNormal || w.caption || ""; }
+const w = workspace.activeWindow;
+if (w) { print("PROBE minimize | " + name(w)); w.minimized = true; }
+else print("PROBE FAIL no active window to minimize (J)");
+EOF
+    cat > "$work/probeK.js" <<'EOF'
+function name(w) { return w.captionNormal || w.caption || ""; }
+function kwrites() {
+    return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0);
+}
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+const ks = kwrites();
+const vis = ks.filter(w => !w.minimized && onNormal(w));
+const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
+if (vis.length !== 1 || vis[0] === one) {
+    print("PROBE FAIL second minimize expected another stage, visible=[" + vis.map(name).join(", ") + "]");
+} else {
+    print("PROBE minimize | " + name(vis[0]) + " (second shown window)");
+    vis[0].minimized = true;
+}
+EOF
+    cat > "$work/probeL.js" <<'EOF'
+function name(w) { return w.captionNormal || w.caption || ""; }
+function kwrites() {
+    return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0);
+}
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+const ks = kwrites();
+const vis = ks.filter(w => !w.minimized && onNormal(w));
+const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
+if (vis.length !== 1 || vis[0] === one) {
+    print("PROBE FAIL third minimize expected the last stage, visible=[" + vis.map(name).join(", ") + "]");
+} else {
+    print("PROBE minimize | " + name(vis[0]) + " (third shown window)");
+    vis[0].minimized = true;
+}
+EOF
+    cat > "$work/probeM.js" <<'EOF'
+function name(w) { return w.captionNormal || w.caption || ""; }
+function kwrites() {
+    return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0);
+}
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+const ks = kwrites();
+const vis = ks.filter(w => !w.minimized && onNormal(w));
+if (vis.length === 0) print("PROBE PASS minimize-sequential");
+else print("PROBE FAIL after minimizing every stage expected 0 visible, got [" + vis.map(name).join(", ") + "]");
+EOF
+fi
 PROBES="A B C"
-[[ $OVERLAP == 1 ]] && PROBES="A B C D E F"
+[[ $OVERLAP == 1 ]] && PROBES="$PROBES D E F"
+[[ $MINIMIZE == 1 ]] && PROBES="$PROBES G H I J K L M"
 
 cat > "$work/session.sh" <<EOF
 #!/bin/bash
@@ -212,11 +309,16 @@ if [[ $virtual == 1 ]]; then
         grep -q 'PROBE PASS overlap-hide' "$log" || ok=0
         grep -q 'PROBE PASS overlap-restore' "$log" || ok=0
     fi
+    if [[ $MINIMIZE == 1 ]]; then
+        grep -q 'PROBE PASS minimize-fallthrough' "$log" || ok=0
+        grep -q 'PROBE PASS minimize-restore' "$log" || ok=0
+        grep -q 'PROBE PASS minimize-sequential' "$log" || ok=0
+    fi
     if [[ $ok != 1 ]]; then
         echo "nested-session: FAILED (kwin exit $kwin_status)" >&2
         rm -rf "$work"
         exit 1
     fi
-    echo "nested-session: OK (strategy=$STRATEGY, overlap=$OVERLAP, kwin exit $kwin_status)"
+    echo "nested-session: OK (strategy=$STRATEGY, overlap=$OVERLAP, minimize=$MINIMIZE, kwin exit $kwin_status)"
 fi
 rm -rf "$work"

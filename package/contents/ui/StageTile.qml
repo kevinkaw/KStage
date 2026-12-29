@@ -75,12 +75,14 @@ Item {
             z: 10
         }
 
+        // Window-count badge: says how many windows this stage holds when it
+        // holds more than one (the stacked cards behind the front thumbnail).
         Rectangle {
             visible: tile.stage && tile.stage.count > 1
             z: 10
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            width: Math.max(height, countLabel.implicitWidth + 8)
+            width: Math.max(height, countLabel.implicitWidth + 10)
             height: countLabel.implicitHeight + 4
             radius: height / 2
             color: Kirigami.Theme.highlightColor
@@ -88,9 +90,10 @@ Item {
             Text {
                 id: countLabel
                 anchors.centerIn: parent
-                text: tile.stage ? tile.stage.count : ""
+                text: tile.stage ? tile.stage.count + " windows" : ""
                 color: Kirigami.Theme.highlightedTextColor
-                font.pixelSize: 11
+                font.pixelSize: 10
+                font.bold: true
             }
         }
     }

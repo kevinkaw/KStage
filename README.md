@@ -13,10 +13,16 @@ two-output setups, both hiding strategies, nested `kwin_wayland` sessions).
 ## Features
 
 - One active stage per output and virtual desktop; the rest are hidden.
-- Left-edge strip with live stacked `WindowThumbnail`s, app icon and a window
-  count badge for stages holding more than one window.
+- Left-edge strip with live stacked `WindowThumbnail`s, app icon and, for
+  stages holding more than one window, a `N windows` badge.
 - Two hiding strategies: minimize windows (default) or park them on a
   hidden virtual desktop.
+- **Minimizing sends the window back to the strip**: minimize the shown window
+  (titlebar button, taskbar click, Meta+M) and its stage moves to the strip
+  while the next stage takes over (or the desktop stays empty if there is none).
+  If its stage still holds other visible windows, only the minimized window
+  leaves, as a thumbnail of its own. Restoring it from the taskbar brings its
+  stage back.
 - Grouping: add the active window to the previous stage, split the active
   window into a stage of its own, or drag a thumbnail onto the shown stage.
   New windows of an application that is part of a group join that group.
@@ -120,6 +126,9 @@ Rebind them in *System Settings → Shortcuts → KWin*, where they appear as
   to add its windows to the shown stage. Dropping it back over the strip
   cancels the drag.
 - **Click the desktop** to send the shown stage to the strip (stash it).
+- **Minimize a window** to send it back to the strip (see Features). If you
+  want a whole window gone from the desktop, minimizing it is enough; restore
+  it by clicking its thumbnail or from the taskbar.
 - **Click** a window that is visible anyway (with auto-switch turned off, or a
   floating window) to focus it.
 - Hover the thin **edge handle** when the strip has slid away for a covering
@@ -129,6 +138,13 @@ New windows always become their own stage and take over the screen, except
 when their application is grouped (then they join that group's stage) or when
 they open minimized (they get a stage but stay in the strip). Dialogs follow
 their parent window and are hidden and restored with it.
+
+A stage that holds more than one window (after grouping) draws them as stacked
+thumbnails and shows a `2 windows` (or `3 windows`, …) badge in its
+bottom-right corner. Up to three windows are stacked; the number in the badge
+is always the full count. To break a group up again, switch to that stage (so
+its windows are on screen), focus the window that should leave the group and
+press `Meta+Alt+U` (Split Active Window).
 
 ## How it works
 
@@ -165,7 +181,16 @@ scripts/install.sh, uninstall.sh  helpers for the user install
 - **Hiding** goes through a hider (`minimize` or hidden virtual desktop) that
   tracks the windows *it* hid separately from windows you minimized yourself,
   so only its own changes are undone. `shutdown()` (run from
-  `Component.onDestruction`) restores everything.
+  `Component.onDestruction`) restores everything it hid and leaves windows you
+  minimized yourself minimized.
+- **Minimize** (`onMinimizedChanged`): in minimize mode a window in the hider's
+  set was hidden by the script and ignored. Any other window of the shown stage
+  that becomes minimized was minimized by you: it is split off into a
+  "detached" stage of its own (parked in the strip, skipped by class-group
+  adoption until you pick it), or, if nothing else of that stage is visible,
+  the stage itself goes to the strip and the most recent other stage with
+  something to show is activated. Restoring a minimized window from outside
+  (taskbar, Overview) is treated like focusing it: its stage is switched to.
 - The **strip** is a frameless, non-focusable, always-on-top QML `Window` per
   output, excluded from management by its title. It snapshots data from the
   manager imperatively (no bindings to plain JS objects), shows
@@ -175,13 +200,14 @@ scripts/install.sh, uninstall.sh  helpers for the user install
 ## Testing
 
 ```sh
-# unit tests (246 assertions, pure logic against fake KWin objects)
+# unit tests (328 assertions, pure logic against fake KWin objects)
 QT_QPA_PLATFORM=offscreen qml6 tests/run-tests.qml
 
 # nested KWin sessions — isolated config, never touches your session
 tools/nested-session.sh --virtual                     # minimize strategy
 STRATEGY=desktop tools/nested-session.sh --virtual    # hidden-desktop strategy
 OVERLAP=1 tools/nested-session.sh --virtual           # strip slides away / returns
+MINIMIZE=1 tools/nested-session.sh --virtual          # minimize -> strip -> restore
 OUTPUTS=2 tools/nested-session.sh --virtual           # two outputs
 tools/nested-session.sh                               # interactive windowed session
 
@@ -195,13 +221,26 @@ classification, startup, switching, shortcuts, new windows, focus auto-switch,
 grouping/affinity/persistence, split/merge, stashing, clearance policies, strip
 cover, floating windows, transients, removal, virtual desktops, multi-output
 contexts, shutdown, hidden-desktop strategy (including stale-window rescue and
-cleanup), and hand-minimized stages.
+cleanup), and the minimize-to-strip behaviour (stage hand-over, split-off of a
+minimized window from a grouped stage, taskbar restore, sequential minimizes,
+auto-switch off, shutdown, floating windows, hidden-desktop strategy).
 
 The nested harness loads the real script into a throwaway `kwin_wayland`, opens
 three KWrite windows and runs probes inside KWin to verify that exactly one
 stage is visible, that focusing a parked window switches stages, that the strip
-has the configured width, and that it slides away under a covering window and
-comes back. `--virtual` fails with a non-zero exit status if a probe fails.
+has the configured width, that it slides away under a covering window and comes
+back, and with `MINIMIZE=1` that minimizing the shown window hands over to the
+next stage, that restoring it from the taskbar switches back, and that
+minimizing every stage in turn leaves the desktop empty. `--virtual` fails with
+a non-zero exit status if a probe fails.
+
+The script logs stage actions to the journal with a `[stage-manager]` prefix
+(start/stop, window grouped, stages merged, window split, minimized to strip),
+which helps when a tile does something unexpected:
+
+```sh
+journalctl --user -f _COMM=kwin_wayland | grep stage-manager
+```
 
 ## API notes (KWin 6.8)
 

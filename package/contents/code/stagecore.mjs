@@ -10,6 +10,7 @@
 // Runs inside QML's V4 engine, so keep to ES2017: no class fields, no private
 // members, no top-level await.
 
+export const VERSION = "1.1.0";
 export const Strategy = Object.freeze({ Minimize: "minimize", HiddenDesktop: "desktop" });
 export const ClearancePolicy = Object.freeze({ Shrink: 0, Offset: 1, Off: 2 });
 
@@ -412,6 +413,9 @@ export class StageManager {
         let best = null;
         for (const [, st] of this.stages) {
             if (st.ctx !== ctx) continue;
+            // A stage holding a window the user minimized is parked in the
+            // strip; new windows of a grouped app join the group's stage.
+            if (st.detached) continue;
             const hit = st.members.some(m => {
                 if (m === exceptId) return false;
                 const mw = this.windows.get(m);
@@ -578,6 +582,7 @@ export class StageManager {
             }
             this.active.set(st.ctx, st.id);
             this.stashed.delete(st.ctx);
+            delete st.detached; // explicitly picked again: a normal stage
             st.lastUsed = ++this.clock;
 
             let focus = opts.focus || null;
@@ -672,6 +677,7 @@ export class StageManager {
         const to = this.recentStages(from.ctx).find(s => s.id !== from.id);
         if (!to) return false;
         this.moveWindow(id, from, to);
+        this.platform.log("window added to stage " + to.id + " (grouped)");
         this.switchTo(to.id, { focus: w });
         return true;
     }
@@ -690,6 +696,7 @@ export class StageManager {
         }
         const focus = this.platform.activeWindow();
         for (const id of src.members.slice().reverse()) this.moveWindow(id, src, dst);
+        this.platform.log("stage " + src.id + " merged into stage " + dst.id);
         this.switchTo(dst.id, { focus: focus, noFocus: true });
         return true;
     }
@@ -707,6 +714,7 @@ export class StageManager {
         st.members.push(id);
         this.windowStage.set(id, st.id);
         if (this.affinity.delete(w.resourceClass)) this.emit("affinity");
+        this.platform.log("window split into stage " + st.id);
         this.switchTo(from.id);
         return true;
     }
@@ -823,13 +831,81 @@ export class StageManager {
     onMinimizedChanged(w) {
         if (this.busy) return;
         this.emit("geometry");
-        if (w.minimized) return;
-        if (this.hider.kind === Strategy.Minimize && this.hider.isHidden(w)) {
-            // Restored by someone else (taskbar, another script, Overview).
-            // Treat it as a request for this window, same as focusing it.
-            this.hider.forget(w);
-            this.onWindowActivated(w);
+        const st = this.stageOfWindow(w);
+        if (!st) return; // floating / ignored window: not ours to manage
+        if (!w.minimized) {
+            // Restored by someone else (taskbar, Overview, another script, a
+            // notification): treat it as a request for this window, same as
+            // focusing it. Windows we hid ourselves are forgotten first;
+            // windows the user minimized by hand are not in the hider.
+            if (this.hider.kind === Strategy.Minimize && this.hider.isHidden(w))
+                this.hider.forget(w);
+            const r = this.managedRoot(w);
+            const rst = r ? this.stageOfWindow(r) : null;
+            if (rst && this.active.get(rst.ctx) !== rst.id)
+                this.onWindowActivated(w);
+            return;
         }
+        // The user minimized a window. One we already hid ourselves is not a
+        // user action; one outside the shown stage keeps its place.
+        if (this.hider.kind === Strategy.Minimize && this.hider.isHidden(w)) return;
+        if (this.active.get(st.ctx) !== st.id) return;
+        this.minimizeToStrip(w, st);
+    }
+
+    // A window the user minimized goes back to the Stage Manager: it leaves the
+    // desktop and shows up as a thumbnail in the strip. If other windows of the
+    // shown stage remain, the minimized window splits off into a stage of its
+    // own and the rest stays on screen. If it was the last thing visible on the
+    // shown stage, the whole stage moves to the strip and the most recent other
+    // stage with something to show takes over (or the desktop stays empty).
+    minimizeToStrip(w, st) {
+        const id = this.platform.id(w);
+        const ctx = st.ctx;
+        const others = st.members.filter(m => {
+            if (m === id) return false;
+            const o = this.windows.get(m);
+            return o && !o.minimized;
+        });
+        if (others.length) {
+            // Split the minimized window off into a stage of its own and keep
+            // the rest of the shown stage where it is.
+            const wasActive = this.platform.activeWindow() === w;
+            this.removeMember(st, id);
+            const ns = this.newStage(ctx);
+            ns.members.push(id);
+            ns.detached = true; // leave class grouping with the shown stage
+            this.windowStage.set(id, ns.id);
+            ns.lastUsed = ++this.clock;
+            this.platform.log("minimized window moved to the strip");
+            if (wasActive) {
+                const focus = others.map(m => this.windows.get(m)).find(o => o && !o.minimized);
+                if (focus) this.platform.activate(focus);
+            }
+            this.emit("minimized");
+            return;
+        }
+        // The whole shown stage moves to the strip.
+        this.active.delete(ctx);
+        st.lastUsed = ++this.clock;
+        const next = this.stagesIn(ctx).find(s => s.id !== st.id && s.members.some(m => this.showable(this.windows.get(m))));
+        this.platform.log("minimized stage moved to the strip");
+        if (next) {
+            this.switchTo(next.id);
+        } else {
+            // Nothing else to show: same state as after a desktop click.
+            this.stashed.add(ctx);
+            this.emit("minimized");
+        }
+    }
+
+    // Could switchTo() put this window on screen? True for visible windows and
+    // for windows our minimize hider is holding (which switchTo restores), false
+    // for windows the user minimized by hand.
+    showable(w) {
+        if (!w) return false;
+        if (this.hider.kind === Strategy.Minimize && this.hider.isHidden(w)) return true;
+        return !w.minimized;
     }
 
     onCurrentDesktopChanged() {

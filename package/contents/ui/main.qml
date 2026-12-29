@@ -89,7 +89,7 @@ Item {
         detach = StageCore.attachToWorkspace(sm, Workspace);
         manager = sm;
         sm.start();
-        console.info("[stage-manager] started: strategy=" + cfg.strategy + " stages=" + sm.stages.size);
+        console.info("[stage-manager] started: v" + StageCore.VERSION + ", strategy=" + cfg.strategy + ", stages=" + sm.stages.size);
     }
 
     // KWin destroys the QML root when the script is unloaded (disabled in

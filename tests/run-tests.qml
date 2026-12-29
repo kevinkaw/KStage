@@ -798,30 +798,292 @@ QtObject {
         r.close();
     }
 
-    function t_all_minimized_stage_restored() {
+    // --- minimizing a window sends it back to the Stage Manager strip -------
+
+    function t_minimize_stage_to_strip() {
         const r = makeRig();
         const a = r.ws.open({ cls: "kate" });
         const b = r.ws.open({ cls: "firefox" });
+        r.ws.setActive(b);
+        r.sm.start();
+        r.flush();
+        const sa = r.sm.stageOfWindow(a), sb = r.sm.stageOfWindow(b);
+        eq(r.sm.active.get(ctx1), sb.id, "b shown");
+
+        // The user minimizes the window that is on screen.
+        b.minimized = true;
+        r.flush();
+        eq(r.sm.active.get(ctx1), sa.id, "next stage takes over");
+        check(!a.minimized && b.minimized, "next stage visible, minimized window hidden");
+        eq(r.ws.activeWindow, a, "focus follows to the next stage");
+        check(!r.sm.hider.isHidden(b), "user-minimized window is not tracked as ours");
+        const strip = r.sm.stripStages("DP-1");
+        eq(strip.length, 1, "the minimized stage is the only tile");
+        eq(strip[0].id, sb.id, "minimized stage sits in the strip");
+        eq(strip[0].count, 1, "stage keeps its window");
+
+        // Picking that thumbnail brings the window back.
+        r.sm.switchTo(sb.id);
+        r.flush();
+        eq(r.sm.active.get(ctx1), sb.id, "picked stage active");
+        check(!b.minimized && a.minimized, "restored from the strip, other stage hidden");
+        eq(r.ws.activeWindow, b, "focus on restored window");
+        r.close();
+    }
+
+    function t_minimize_then_taskbar_restore() {
+        const r = makeRig();
+        const a = r.ws.open({ cls: "kate" });
+        const b = r.ws.open({ cls: "firefox" });
+        r.ws.setActive(b);
+        r.sm.start();
+        r.flush();
+        const sa = r.sm.stageOfWindow(a), sb = r.sm.stageOfWindow(b);
+        r.sm.switchTo(sa.id); // a on screen, b hidden by us
+        r.flush();
+
+        a.minimized = true; // the user minimizes the shown window
+        r.flush();
+        eq(r.sm.active.get(ctx1), sb.id, "a hidden stage comes back when the shown one is minimized");
+        check(!b.minimized && a.minimized, "b restored, a minimized");
+        eq(r.ws.activeWindow, b, "focus on b");
+        const strip = r.sm.stripStages("DP-1");
+        eq(strip.length, 1);
+        eq(strip[0].id, sa.id, "minimized a in the strip");
+        check(!r.sm.hider.isHidden(a), "a is not tracked by the hider");
+
+        // Restoring a from the taskbar is a request for its stage.
+        a.minimized = false;
+        r.flush();
+        eq(r.sm.active.get(ctx1), sa.id, "restoring from the taskbar switches to a's stage");
+        check(!a.minimized && b.minimized, "a visible, b hidden again");
+        eq(r.ws.activeWindow, a, "a focused");
+        eq(r.sm.stripStages("DP-1")[0].id, sb.id, "b now in the strip");
+        r.close();
+    }
+
+    function t_minimize_autoswitch_off() {
+        const r = makeRig({ AutoSwitchOnFocus: false });
+        const a = r.ws.open({ cls: "kate" });
+        const b = r.ws.open({ cls: "firefox" });
+        r.ws.setActive(b);
+        r.sm.start();
+        r.flush();
+        const sa = r.sm.stageOfWindow(a), sb = r.sm.stageOfWindow(b);
+        r.sm.switchTo(sa.id);
+        r.flush();
+
+        a.minimized = true;
+        r.flush();
+        eq(r.sm.active.get(ctx1), sb.id, "minimizing still falls through to the next stage with auto-switch off");
+        check(!b.minimized && a.minimized, "b visible again");
+
+        // Restoring a from the taskbar with auto-switch off: it shows on top
+        // without changing which stage is active.
+        a.minimized = false;
+        r.flush();
+        eq(r.sm.active.get(ctx1), sb.id, "active stage unchanged when auto-switch is off");
+        check(!a.minimized && !b.minimized, "restored window is visible on top");
+        eq(r.sm.stripStages("DP-1")[0].id, sa.id, "its stage is still listed");
+
+        // Minimizing a window of a stage that is not the active one leaves the
+        // active stage alone and keeps it in the strip.
+        a.minimized = true;
+        r.flush();
+        eq(r.sm.active.get(ctx1), sb.id, "minimizing an unfocused stage's window does not switch");
+        eq(r.sm.stageOfWindow(a).id, sa.id, "the window stays in its stage");
+        check(a.minimized, "it stays minimized");
+        r.close();
+    }
+
+    function t_minimize_window_splits() {
+        const r = makeRig();
+        const a = r.ws.open({ cls: "kate" });
+        const b = r.ws.open({ cls: "firefox" });
+        r.ws.setActive(b);
+        r.sm.start();
+        r.flush();
+        r.sm.addActiveToPrevious(); // b joins a's stage; b stays focused
+        r.flush();
+        const st = r.sm.stageOfWindow(a);
+        eq(st.members.length, 2, "grouped stage holds both windows");
+        eq(r.ws.activeWindow, b, "grouped window focused");
+
+        // Minimizing one window of a multi-window stage sends just that window
+        // to the strip as a stage of its own; the rest stays on screen.
+        b.minimized = true;
+        r.flush();
+        const sb = r.sm.stageOfWindow(b);
+        check(sb !== st, "minimized window gets its own stage");
+        eq(sb.members.length, 1, "split stage holds just the minimized window");
+        eq(sb.ctx, ctx1, "split stage lives in the same ctx");
+        eq(st.members.length, 1, "original stage keeps the other window");
+        eq(r.sm.active.get(ctx1), st.id, "remaining stage stays active");
+        check(!a.minimized && b.minimized, "a visible, b minimized");
+        eq(r.ws.activeWindow, a, "focus moves to the remaining window");
+        const strip = r.sm.stripStages("DP-1");
+        eq(strip.length, 1);
+        eq(strip[0].id, sb.id, "split-off window is in the strip");
+
+        const aff = r.sm.exportAffinity();
+        eq(aff.kate, aff.firefox, "grouping affinity is untouched");
+
+        // A new window of the grouped app still joins the original stage.
+        const c = r.ws.add({ cls: "kate" });
+        r.flush();
+        eq(r.sm.stageOfWindow(c).id, st.id, "new window joins the grouped stage");
+        check(!c.minimized && !a.minimized, "new window and a visible");
+
+        r.sm.switchTo(sb.id);
+        r.flush();
+        eq(r.sm.active.get(ctx1), sb.id, "split-off stage picked");
+        check(!b.minimized && a.minimized && c.minimized, "b restored, a and c hidden");
+        r.close();
+    }
+
+    function t_minimize_last_stage() {
+        const r = makeRig();
+        const a = r.ws.open({ cls: "kate" });
         r.ws.setActive(a);
         r.sm.start();
         r.flush();
-        r.sm.addActiveToPrevious(); // merges a into b's stage? active is a, so target = b's stage
+        const sa = r.sm.stageOfWindow(a);
+
+        a.minimized = true; // user minimizes the only window
         r.flush();
-        eq(r.sm.stages.size, 1, "merged into one stage");
-        // User minimizes both windows by hand on the shown stage.
-        a.minimized = true;
+        check(!r.sm.active.has(ctx1), "no active stage when the only stage is minimized");
+        check(a.minimized, "window stays minimized");
+        const strip = r.sm.stripStages("DP-1");
+        eq(strip.length, 1, "the minimized stage is listed in the strip");
+        eq(strip[0].id, sa.id, "it is the stage of the minimized window");
+        eq(r.ws.activeWindow, null, "nothing focused");
+
+        // Restoring it from the taskbar brings its stage back.
+        a.minimized = false;
+        r.flush();
+        eq(r.sm.active.get(ctx1), sa.id, "restoring from the taskbar un-stashes the stage");
+        check(!a.minimized, "window visible");
+        eq(r.ws.activeWindow, a, "window focused");
+        r.close();
+
+        // Same state, but picked from the strip thumbnail.
+        const r2 = makeRig();
+        const b = r2.ws.open({ cls: "firefox" });
+        r2.ws.setActive(b);
+        r2.sm.start();
+        r2.flush();
+        const sb = r2.sm.stageOfWindow(b);
+        b.minimized = true;
+        r2.flush();
+        r2.sm.switchTo(sb.id);
+        r2.flush();
+        eq(r2.sm.active.get(ctx1), sb.id, "picked from the strip");
+        check(!b.minimized, "minimized window restored by picking its thumbnail");
+        eq(r2.ws.activeWindow, b, "window focused");
+        eq(r2.sm.stripStages("DP-1").length, 0, "strip empty again");
+        r2.close();
+    }
+
+    function t_minimize_sequential() {
+        const r = makeRig();
+        const a = r.ws.open({ cls: "kate" });
+        const b = r.ws.open({ cls: "firefox" });
+        r.ws.setActive(b);
+        r.sm.start();
+        r.flush();
+        const sa = r.sm.stageOfWindow(a), sb = r.sm.stageOfWindow(b);
+
         b.minimized = true;
         r.flush();
-        const s = r.sm.stageOfWindow(a);
-        check(!!s && s.members.length === 2, "stage still holds both windows");
-        // Another stage arrives and takes over, then we switch back.
-        const c = r.ws.add({ cls: "gimp" });
+        eq(r.sm.active.get(ctx1), sa.id, "first minimize: a takes over");
+        check(!a.minimized && b.minimized, "a visible, b minimized");
+
+        // Minimizing the second app too must not pop the first one back up:
+        // both sit in the strip and the desktop stays empty.
+        a.minimized = true;
         r.flush();
-        eq(r.sm.active.get(ctx1), r.sm.stageOfWindow(c).id, "new stage shown");
-        r.sm.switchTo(s.id);
+        check(!r.sm.active.has(ctx1), "second minimize: desktop stays empty");
+        check(a.minimized && b.minimized, "both windows stay minimized");
+        let strip = r.sm.stripStages("DP-1");
+        eq(strip.length, 2, "both minimized stages in the strip");
+        eq(strip[0].id, sa.id, "most recently minimized stage on top");
+        eq(strip[1].id, sb.id, "earlier minimized stage second");
+
+        // Picking the older one restores only it.
+        r.sm.switchTo(sb.id);
         r.flush();
-        eq(r.sm.active.get(ctx1), s.id, "old stage picked from strip");
-        check(!a.minimized && !b.minimized, "hand-minimized members restored when picked");
+        eq(r.sm.active.get(ctx1), sb.id, "picked stage active");
+        check(!b.minimized && a.minimized, "picked stage restored, other stays minimized");
+        strip = r.sm.stripStages("DP-1");
+        eq(strip.length, 1);
+        eq(strip[0].id, sa.id, "a remains in the strip");
+        r.close();
+    }
+
+    function t_minimize_shutdown() {
+        const r = makeRig();
+        const a = r.ws.open({ cls: "kate" });
+        const b = r.ws.open({ cls: "firefox" });
+        r.ws.setActive(b);
+        r.sm.start();
+        r.flush();
+        b.minimized = true; // user minimizes b; a is restored and shown
+        r.flush();
+        check(!a.minimized && b.minimized, "a visible, b minimized by the user");
+        r.detach();
+        r.sm.shutdown();
+        r.flush();
+        check(!a.minimized, "windows we hid are restored on shutdown");
+        check(b.minimized, "a window the user minimized stays minimized on shutdown");
+    }
+
+    function t_minimize_floating() {
+        const r = makeRig();
+        const a = r.ws.open({ cls: "kate" });
+        r.ws.setActive(a);
+        r.sm.start();
+        r.flush();
+        const sa = r.sm.stageOfWindow(a);
+        const helper = r.ws.add({ cls: "1password", resizeable: false, maximizable: false });
+        r.ws.setActive(a);
+        r.flush();
+        helper.minimized = true; // minimizing a floating window is not our business
+        r.flush();
+        eq(r.sm.stages.size, 1, "still one stage");
+        eq(r.sm.active.get(ctx1), sa.id, "active stage unchanged");
+        check(!a.minimized, "shown window untouched");
+        eq(r.sm.stripStages("DP-1").length, 0, "no tile for the floating window");
+        r.close();
+    }
+
+    function t_minimize_hidden_desktop() {
+        const r = makeRig({ HidingStrategy: 1 });
+        const a = r.ws.open({ cls: "kate" });
+        const b = r.ws.open({ cls: "firefox" });
+        r.ws.setActive(b);
+        r.sm.start();
+        r.flush();
+        const sa = r.sm.stageOfWindow(a), sb = r.sm.stageOfWindow(b);
+        const hidden = r.sm.platform.findHiddenDesktop();
+        check(!!hidden && a.desktops[0] === hidden, "a parked on hidden desktop");
+
+        b.minimized = true; // user minimizes the shown window
+        r.flush();
+        eq(r.sm.active.get(ctx1), sa.id, "next stage takes over on hidden-desktop strategy");
+        check(!a.minimized, "desktop strategy never minimizes");
+        check(a.desktops[0] === r.ws.desktops[0], "a is back on the normal desktop");
+        check(b.minimized, "b stays minimized");
+        check(b.desktops[0] === hidden, "b's window is parked on the hidden desktop");
+        const strip = r.sm.stripStages("DP-1");
+        eq(strip.length, 1);
+        eq(strip[0].id, sb.id, "minimized stage in the strip");
+
+        r.sm.switchTo(sb.id);
+        r.flush();
+        eq(r.sm.active.get(ctx1), sb.id, "picked stage active");
+        check(!b.minimized, "b restored from the strip");
+        check(b.desktops[0] === r.ws.desktops[0], "b back on the normal desktop");
+        check(a.desktops[0] === hidden, "a parked again");
         r.close();
     }
 
@@ -854,7 +1116,15 @@ QtObject {
             ["hidden desktop rescue", t_hidden_desktop_rescue],
             ["hidden desktop cleanup", t_hidden_desktop_cleanup],
             ["hidden desktop grouping", t_hidden_desktop_grouping],
-            ["restore hand-minimized stage", t_all_minimized_stage_restored],
+            ["minimize stage to strip", t_minimize_stage_to_strip],
+            ["minimize then taskbar restore", t_minimize_then_taskbar_restore],
+            ["minimize with auto-switch off", t_minimize_autoswitch_off],
+            ["minimize splits a window off", t_minimize_window_splits],
+            ["minimize the last stage", t_minimize_last_stage],
+            ["minimize stages sequentially", t_minimize_sequential],
+            ["minimize then shutdown", t_minimize_shutdown],
+            ["minimize floating window", t_minimize_floating],
+            ["minimize on hidden-desktop strategy", t_minimize_hidden_desktop],
         ];
         for (const [name, fn] of tests) {
             runner.current = name;
