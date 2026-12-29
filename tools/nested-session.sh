@@ -246,9 +246,118 @@ if (vis.length === 0) print("PROBE PASS minimize-sequential");
 else print("PROBE FAIL after minimizing every stage expected 0 visible, got [" + vis.map(name).join(", ") + "]");
 EOF
 fi
+# Probes N..S (only with MERGE=1): dragging a strip thumbnail onto the shown
+# stage. There is no pointer tool in the nested session, so a test-only
+# shortcut is injected into a throwaway copy of the package; it merges the top
+# strip stage into the shown one, which is what dropping the thumbnail does.
+#   N  a dragged, plugin-hidden window is visible and focused right away
+#   O  the user minimizes the active window by hand (it splits into the strip)
+#   P  dragging that hand-minimized tile back in shows it right away
+#   Q/R/S  switching away and back keeps both members of the merged stage shown
+MERGE=${MERGE:-0}
+pkg_dir="$here/package"
+if [[ $MERGE == 1 ]]; then
+    cp -r "$here/package" "$work/pkg"
+    python3 - "$work/pkg/contents/ui/main.qml" <<'PY'
+import sys
+path = sys.argv[1]
+src = open(path).read()
+hook = '''    // Injected by tools/nested-session.sh MERGE=1: test hook to drive
+    // drag-to-merge without a pointer.
+    ShortcutHandler {
+        name: "Stage Manager Test: Merge Top Strip Stage"
+        text: "Test hook: merge the top strip stage into the shown stage"
+        sequence: "Meta+Alt+M"
+        onActivated: {
+            if (!root.manager) return;
+            const list = root.manager.stripStages(root.activeOutputName());
+            console.info("[merge-test] strip tiles before merge=" + list.length);
+            if (list.length) root.manager.mergeIntoActive(list[0].id);
+        }
+    }
+
+'''
+marker = '    Instantiator {'
+if 'Merge Top Strip Stage' not in src:
+    assert marker in src, 'main.qml marker not found'
+    open(path, 'w').write(src.replace(marker, hook + marker, 1))
+PY
+    pkg_dir="$work/pkg"
+    cat > "$work/probeN.js" <<'EOF'
+function name(w) { return w.captionNormal || w.caption || ""; }
+function kwrites() { return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0); }
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+function shown(w) { return !w.minimized && onNormal(w); }
+const ks = kwrites();
+const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
+const two = ks.find(w => name(w).indexOf("two.txt") >= 0);
+const three = ks.find(w => name(w).indexOf("three.txt") >= 0);
+const shownNames = ks.filter(shown).map(name);
+print("PROBE merge-show | shown=[" + shownNames.join(", ") + "] active=" + (workspace.activeWindow ? name(workspace.activeWindow) : "none"));
+if (!one || !two || !three) print("PROBE FAIL merge-show: windows missing");
+else if (shownNames.length !== 2 || !shown(one) || !shown(three) || shown(two)) print("PROBE FAIL merge-show: expected one.txt+three.txt visible, got [" + shownNames.join(", ") + "]");
+else if (workspace.activeWindow !== three) print("PROBE FAIL merge-show: dragged window is not focused/raised (active=" + (workspace.activeWindow ? name(workspace.activeWindow) : "none") + ")");
+else print("PROBE PASS merge-show | now showing three.txt with one.txt");
+EOF
+    cat > "$work/probeO.js" <<'EOF'
+function name(w) { return w.captionNormal || w.caption || ""; }
+const w = workspace.activeWindow;
+if (w) { print("PROBE merge-minimize | " + name(w)); w.minimized = true; }
+else print("PROBE FAIL merge-minimize: no active window");
+EOF
+    cat > "$work/probeP.js" <<'EOF'
+function name(w) { return w.captionNormal || w.caption || ""; }
+function kwrites() { return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0); }
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+function shown(w) { return !w.minimized && onNormal(w); }
+const ks = kwrites();
+const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
+const two = ks.find(w => name(w).indexOf("two.txt") >= 0);
+const three = ks.find(w => name(w).indexOf("three.txt") >= 0);
+const shownNames = ks.filter(shown).map(name);
+print("PROBE merge-hand-minimized | shown=[" + shownNames.join(", ") + "] active=" + (workspace.activeWindow ? name(workspace.activeWindow) : "none"));
+if (!one || !two || !three) print("PROBE FAIL merge-hand-minimized: windows missing");
+else if (shownNames.length !== 2 || !shown(one) || !shown(three) || shown(two)) print("PROBE FAIL merge-hand-minimized: expected one.txt+three.txt visible, got [" + shownNames.join(", ") + "]");
+else if (workspace.activeWindow !== three) print("PROBE FAIL merge-hand-minimized: dragged window is not focused/raised (active=" + (workspace.activeWindow ? name(workspace.activeWindow) : "none") + ")");
+else print("PROBE PASS merge-hand-minimized | restored three.txt with one.txt");
+EOF
+    cat > "$work/probeQ.js" <<'EOF'
+function name(w) { return w.captionNormal || w.caption || ""; }
+const two = workspace.windowList().find(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0 && name(w).indexOf("two.txt") >= 0);
+if (two) { print("PROBE merge-switch | focusing " + name(two)); workspace.activeWindow = two; }
+else print("PROBE FAIL merge-switch: two.txt not found");
+EOF
+    cat > "$work/probeR.js" <<'EOF'
+function name(w) { return w.captionNormal || w.caption || ""; }
+function kwrites() { return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0); }
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+function shown(w) { return !w.minimized && onNormal(w); }
+const ks = kwrites();
+const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
+const two = ks.find(w => name(w).indexOf("two.txt") >= 0);
+const shownNames = ks.filter(shown).map(name);
+if (shownNames.length !== 1 || !shown(two)) print("PROBE FAIL merge-switch: expected only two.txt shown, got [" + shownNames.join(", ") + "]");
+else { print("PROBE merge-switch | away, showing " + name(two)); if (one) workspace.activeWindow = one; }
+EOF
+    cat > "$work/probeS.js" <<'EOF'
+function name(w) { return w.captionNormal || w.caption || ""; }
+function kwrites() { return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0); }
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+function shown(w) { return !w.minimized && onNormal(w); }
+const ks = kwrites();
+const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
+const two = ks.find(w => name(w).indexOf("two.txt") >= 0);
+const three = ks.find(w => name(w).indexOf("three.txt") >= 0);
+const shownNames = ks.filter(shown).map(name);
+if (shownNames.length === 2 && shown(one) && shown(three) && !shown(two)) print("PROBE PASS merge-switch");
+else print("PROBE FAIL merge-switch: expected one.txt+three.txt back, got [" + shownNames.join(", ") + "]");
+EOF
+fi
 PROBES="A B C"
 [[ $OVERLAP == 1 ]] && PROBES="$PROBES D E F"
 [[ $MINIMIZE == 1 ]] && PROBES="$PROBES G H I J K L M"
+ALL_PROBES="$PROBES"
+[[ $MERGE == 1 ]] && ALL_PROBES="$ALL_PROBES N O P Q R S"
 
 cat > "$work/session.sh" <<EOF
 #!/bin/bash
@@ -261,19 +370,35 @@ for n in one two three; do
 done
 sleep 1
 # Load the probes first (imperative scripts), then the script under test.
-for p in $PROBES; do
+for p in $ALL_PROBES; do
     pid=\$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$work/probe\$p.js" probe\$p)
     echo "\$pid" > "$work/probe\$p.pid"
 done
-id=\$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadDeclarativeScript "$here/package/contents/ui/main.qml" kwin-stage-manager)
+id=\$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadDeclarativeScript "$pkg_dir/contents/ui/main.qml" kwin-stage-manager)
 qdbus6 org.kde.KWin /Scripting/Script\$id org.kde.kwin.Script.run >/dev/null
 sleep 2
 if [[ $virtual == 1 ]]; then
-    for p in $PROBES; do
-        pid=\$(cat "$work/probe\$p.pid")
+    run_probe() {
+        local pid=\$(cat "$work/probe\$1.pid")
         qdbus6 org.kde.KWin /Scripting/Script\$pid org.kde.kwin.Script.run >/dev/null
+    }
+    invoke_merge() {
+        qdbus6 org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut "Stage Manager Test: Merge Top Strip Stage" >/dev/null 2>&1 || echo "PROBE FAIL could not invoke merge shortcut"
+    }
+    for p in $PROBES; do
+        run_probe "\$p"
         sleep 1.5
     done
+    if [[ $MERGE == 1 ]]; then
+        invoke_merge; sleep 1.5
+        run_probe N; sleep 1.5
+        run_probe O; sleep 1.5
+        invoke_merge; sleep 1.5
+        run_probe P; sleep 1.5
+        run_probe Q; sleep 1.5
+        run_probe R; sleep 1.5
+        run_probe S; sleep 1.5
+    fi
     grep -i "stage manager" "$work/config/kglobalshortcutsrc" 2>/dev/null | sed 's/^/PROBE shortcut | /' || true
     if [[ -n "${SHOT_FILE:-}" ]]; then
         spectacle -b -n -o "${SHOT_FILE:-}" >/dev/null 2>&1 || true
@@ -298,7 +423,7 @@ env -i LANG=C.UTF-8 HOME="$HOME" PATH="$PATH" USER="$USER" \
 kwin_status=$?
 set -e
 [[ -n "${DUMP_LOG:-}" ]] && cp "$log" "$DUMP_LOG"
-grep -E 'PROBE|stage-manager|main\.qml|Strip\.qml|StageTile\.qml|\.mjs|QQmlExpression|ReferenceError|TypeError|SyntaxError|ASSERT' "$log" || true
+grep -E 'PROBE|stage-manager|merge-test|main\.qml|Strip\.qml|StageTile\.qml|\.mjs|QQmlExpression|ReferenceError|TypeError|SyntaxError|ASSERT' "$log" || true
 
 if [[ $virtual == 1 ]]; then
     ok=1
@@ -314,11 +439,16 @@ if [[ $virtual == 1 ]]; then
         grep -q 'PROBE PASS minimize-restore' "$log" || ok=0
         grep -q 'PROBE PASS minimize-sequential' "$log" || ok=0
     fi
+    if [[ $MERGE == 1 ]]; then
+        grep -q 'PROBE PASS merge-show' "$log" || ok=0
+        grep -q 'PROBE PASS merge-hand-minimized' "$log" || ok=0
+        grep -q 'PROBE PASS merge-switch' "$log" || ok=0
+    fi
     if [[ $ok != 1 ]]; then
         echo "nested-session: FAILED (kwin exit $kwin_status)" >&2
         rm -rf "$work"
         exit 1
     fi
-    echo "nested-session: OK (strategy=$STRATEGY, overlap=$OVERLAP, minimize=$MINIMIZE, kwin exit $kwin_status)"
+    echo "nested-session: OK (strategy=$STRATEGY, overlap=$OVERLAP, minimize=$MINIMIZE, merge=$MERGE, kwin exit $kwin_status)"
 fi
 rm -rf "$work"

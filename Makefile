@@ -1,6 +1,6 @@
 # Stage Manager for KDE Plasma 6
 
-.PHONY: all test check nested nested-desktop nested-overlap nested-minimize nested-2outputs install uninstall clean
+.PHONY: all test check nested nested-desktop nested-overlap nested-minimize nested-merge nested-2outputs install uninstall clean
 
 all: check test
 
@@ -27,6 +27,10 @@ nested-overlap:
 
 nested-minimize:
 	MINIMIZE=1 tools/nested-session.sh --virtual
+
+nested-merge:
+	MERGE=1 tools/nested-session.sh --virtual
+	MERGE=1 STRATEGY=desktop tools/nested-session.sh --virtual
 
 nested-2outputs:
 	OUTPUTS=2 tools/nested-session.sh --virtual

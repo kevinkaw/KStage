@@ -10,7 +10,7 @@
 // Runs inside QML's V4 engine, so keep to ES2017: no class fields, no private
 // members, no top-level await.
 
-export const VERSION = "1.1.0";
+export const VERSION = "1.1.1";
 export const Strategy = Object.freeze({ Minimize: "minimize", HiddenDesktop: "desktop" });
 export const ClearancePolicy = Object.freeze({ Shrink: 0, Offset: 1, Off: 2 });
 
@@ -555,22 +555,18 @@ export class StageManager {
         this.busy++;
         try {
             // Show the target first and hide everything else second, so the
-            // desktop never flashes through in between.
+            // desktop never flashes through in between. Every window of the
+            // shown stage must end up visible: windows the user minimized by
+            // hand (a stage picked from the strip, or one dragged into the
+            // shown stage) are restored along with the ones our hider holds.
             for (let i = st.members.length - 1; i >= 0; i--) {
                 const w = this.windows.get(st.members[i]);
                 if (!w) continue;
                 this.hider.show(this.groupFor(w));
-                if (!w.minimized) this.platform.raise(w);
+                if (w.minimized) w.minimized = false;
+                this.platform.raise(w);
             }
-            // A stage whose windows were all minimized by hand should still show
-            // something when picked from the strip, so restore its members.
             const members = st.members.map(m => this.windows.get(m)).filter(Boolean);
-            if (members.length && members.every(w => w.minimized)) {
-                for (const w of members) {
-                    w.minimized = false;
-                    this.platform.raise(w);
-                }
-            }
             for (const w of members) this.scheduleClearance(w);
 
             for (const other of this.stagesIn(st.ctx)) {
@@ -694,10 +690,14 @@ export class StageManager {
             this.switchTo(src.id);
             return true;
         }
-        const focus = this.platform.activeWindow();
+        // The window on top of the dragged thumbnail (members[0]) is the one
+        // the user dropped: focus it so it is raised to the front of the
+        // shown stage and visibly arrives, instead of staying behind the
+        // window that had focus. All other windows of the stage are shown too.
+        const front = src.members.map(id => this.windows.get(id)).find(Boolean) || null;
         for (const id of src.members.slice().reverse()) this.moveWindow(id, src, dst);
         this.platform.log("stage " + src.id + " merged into stage " + dst.id);
-        this.switchTo(dst.id, { focus: focus, noFocus: true });
+        this.switchTo(dst.id, { focus: front });
         return true;
     }
 

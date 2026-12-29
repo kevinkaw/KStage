@@ -1087,6 +1087,109 @@ QtObject {
         r.close();
     }
 
+    // --- dragging a strip thumbnail onto the shown stage ---------------------
+
+    function t_merge_shows_dragged() {
+        const r = makeRig();
+        const a = r.ws.open({ cls: "kate", caption: "a" });
+        const b = r.ws.open({ cls: "firefox", caption: "b" });
+        const c = r.ws.open({ cls: "gimp", caption: "c" });
+        r.ws.setActive(c);
+        r.sm.start();
+        r.flush();
+        const sa = r.sm.stageOfWindow(a);
+        const sb = r.sm.stageOfWindow(b);
+        const sc = r.sm.stageOfWindow(c);
+        eq(r.sm.active.get(ctx1), sc.id, "c shown");
+        check(a.minimized && b.minimized && !c.minimized, "strip stages hidden, shown stage visible");
+
+        // Drag b's thumbnail onto the shown stage (c). The dragged window must
+        // appear at once, focused and above the window that had focus, not
+        // only after switching away and back.
+        check(r.sm.mergeIntoActive(sb.id), "mergeIntoActive succeeds");
+        r.flush();
+        eq(r.sm.active.get(ctx1), sc.id, "shown stage stays active");
+        eq(sc.members.length, 2, "dragged window joined the shown stage");
+        eq(sc.members[0], r.sm.platform.id(b), "dragged window is the most recent member");
+        check(!b.minimized && !c.minimized, "both windows visible right after the drop");
+        check(!r.sm.hider.isHidden(b), "dragged window no longer tracked as hidden");
+        eq(r.ws.activeWindow, b, "dragged window focused");
+        check(r.ws.raised.lastIndexOf(b) > r.ws.raised.lastIndexOf(c),
+            "dragged window raised above the previously focused window");
+        const strip = r.sm.stripStages("DP-1");
+        eq(strip.length, 1, "only the untouched stage remains in the strip");
+        eq(strip[0].id, sa.id, "kate still in the strip");
+        r.close();
+    }
+
+    function t_merge_hand_minimized() {
+        const r = makeRig();
+        const a = r.ws.open({ cls: "kate", caption: "a" });
+        const b = r.ws.open({ cls: "firefox", caption: "b" });
+        r.ws.setActive(b);
+        r.sm.start();
+        r.flush();
+        const sa = r.sm.stageOfWindow(a);
+        const sb = r.sm.stageOfWindow(b);
+
+        // The user minimizes the shown window: its stage parks in the strip
+        // and a's stage takes over. b was not hidden by us.
+        b.minimized = true;
+        r.flush();
+        eq(r.sm.active.get(ctx1), sa.id, "a shown after b is minimized");
+        eq(r.sm.stripStages("DP-1")[0].id, sb.id, "b's stage in the strip");
+        check(!r.sm.hider.isHidden(b), "b is minimized by the user, not by us");
+
+        // Drag b's thumbnail onto a's shown stage: b must come back on screen
+        // immediately, not stay minimized and vanish from the strip.
+        check(r.sm.mergeIntoActive(sb.id), "mergeIntoActive succeeds");
+        r.flush();
+        eq(r.sm.active.get(ctx1), sa.id, "a's stage stays active");
+        eq(r.sm.stages.size, 1, "both windows share one stage");
+        eq(sa.members.length, 2, "merged stage holds both windows");
+        check(!a.minimized && !b.minimized, "hand-minimized dragged window is shown on the drop");
+        eq(r.ws.activeWindow, b, "dragged window focused");
+        eq(r.sm.stripStages("DP-1").length, 0, "stage left the strip");
+
+        // Switching away and back keeps both windows on screen.
+        const c = r.ws.add({ cls: "gimp", caption: "c" });
+        r.flush();
+        const sc = r.sm.stageOfWindow(c);
+        eq(r.sm.active.get(ctx1), sc.id, "new window takes over");
+        check(a.minimized && b.minimized, "old stage hidden while c is shown");
+        r.sm.switchTo(sa.id);
+        r.flush();
+        check(!a.minimized && !b.minimized, "switching back shows both windows");
+        eq(r.ws.activeWindow, b, "most recent member focused");
+        check(c.minimized, "new window hidden again");
+        r.close();
+    }
+
+    function t_merge_hand_minimized_desktop() {
+        const r = makeRig({ HidingStrategy: 1 });
+        const a = r.ws.open({ cls: "kate", caption: "a" });
+        const b = r.ws.open({ cls: "firefox", caption: "b" });
+        r.ws.setActive(b);
+        r.sm.start();
+        r.flush();
+        const sa = r.sm.stageOfWindow(a);
+        const sb = r.sm.stageOfWindow(b);
+        const hidden = r.sm.platform.findHiddenDesktop();
+
+        b.minimized = true;
+        r.flush();
+        eq(r.sm.active.get(ctx1), sa.id, "a takes over");
+        check(b.minimized && b.desktops[0] === hidden, "b minimized and parked on the hidden desktop");
+
+        check(r.sm.mergeIntoActive(sb.id), "mergeIntoActive succeeds");
+        r.flush();
+        eq(r.sm.active.get(ctx1), sa.id, "a's stage stays active");
+        check(!a.minimized && !b.minimized, "both windows visible");
+        check(b.desktops[0] === r.ws.desktops[0], "b back on the normal desktop");
+        eq(r.ws.activeWindow, b, "dragged window focused");
+        r.close();
+    }
+
     // -----------------------------------------------------------------------
     // Runner
     // -----------------------------------------------------------------------
@@ -1125,6 +1228,9 @@ QtObject {
             ["minimize then shutdown", t_minimize_shutdown],
             ["minimize floating window", t_minimize_floating],
             ["minimize on hidden-desktop strategy", t_minimize_hidden_desktop],
+            ["merge shows dragged window", t_merge_shows_dragged],
+            ["merge restores hand-minimized window", t_merge_hand_minimized],
+            ["merge restores hand-minimized window (desktop strategy)", t_merge_hand_minimized_desktop],
         ];
         for (const [name, fn] of tests) {
             runner.current = name;

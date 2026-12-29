@@ -25,6 +25,8 @@ two-output setups, both hiding strategies, nested `kwin_wayland` sessions).
   stage back.
 - Grouping: add the active window to the previous stage, split the active
   window into a stage of its own, or drag a thumbnail onto the shown stage.
+  A dropped stage is shown immediately: its windows are restored (even if you
+  minimized one by hand) and the dropped window comes to the front focused.
   New windows of an application that is part of a group join that group.
 - Optional persistence of groups across sessions.
 - Focus integration: Alt+Tab, the taskbar or a notification that focuses a
@@ -123,8 +125,8 @@ Rebind them in *System Settings → Shortcuts → KWin*, where they appear as
 
 - **Click** a thumbnail to switch to that stage.
 - **Drag** a thumbnail out of the strip and drop it over the highlighted area
-  to add its windows to the shown stage. Dropping it back over the strip
-  cancels the drag.
+  to add its windows to the shown stage; they appear at once and the dropped
+  window is focused on top. Dropping it back over the strip cancels the drag.
 - **Click the desktop** to send the shown stage to the strip (stash it).
 - **Minimize a window** to send it back to the strip (see Features). If you
   want a whole window gone from the desktop, minimizing it is enough; restore
@@ -200,7 +202,7 @@ scripts/install.sh, uninstall.sh  helpers for the user install
 ## Testing
 
 ```sh
-# unit tests (328 assertions, pure logic against fake KWin objects)
+# unit tests (362 assertions, pure logic against fake KWin objects)
 QT_QPA_PLATFORM=offscreen qml6 tests/run-tests.qml
 
 # nested KWin sessions — isolated config, never touches your session
@@ -208,6 +210,8 @@ tools/nested-session.sh --virtual                     # minimize strategy
 STRATEGY=desktop tools/nested-session.sh --virtual    # hidden-desktop strategy
 OVERLAP=1 tools/nested-session.sh --virtual           # strip slides away / returns
 MINIMIZE=1 tools/nested-session.sh --virtual          # minimize -> strip -> restore
+MERGE=1 tools/nested-session.sh --virtual             # drag-merge shows the window at once
+MERGE=1 STRATEGY=desktop tools/nested-session.sh --virtual
 OUTPUTS=2 tools/nested-session.sh --virtual           # two outputs
 tools/nested-session.sh                               # interactive windowed session
 
@@ -221,9 +225,11 @@ classification, startup, switching, shortcuts, new windows, focus auto-switch,
 grouping/affinity/persistence, split/merge, stashing, clearance policies, strip
 cover, floating windows, transients, removal, virtual desktops, multi-output
 contexts, shutdown, hidden-desktop strategy (including stale-window rescue and
-cleanup), and the minimize-to-strip behaviour (stage hand-over, split-off of a
+cleanup), the minimize-to-strip behaviour (stage hand-over, split-off of a
 minimized window from a grouped stage, taskbar restore, sequential minimizes,
-auto-switch off, shutdown, floating windows, hidden-desktop strategy).
+auto-switch off, shutdown, floating windows, hidden-desktop strategy), and
+drag-merge (a dragged window is shown and focused at once, a hand-minimized
+dragged window is restored, and switching away and back keeps both visible).
 
 The nested harness loads the real script into a throwaway `kwin_wayland`, opens
 three KWrite windows and runs probes inside KWin to verify that exactly one
@@ -231,8 +237,12 @@ stage is visible, that focusing a parked window switches stages, that the strip
 has the configured width, that it slides away under a covering window and comes
 back, and with `MINIMIZE=1` that minimizing the shown window hands over to the
 next stage, that restoring it from the taskbar switches back, and that
-minimizing every stage in turn leaves the desktop empty. `--virtual` fails with
-a non-zero exit status if a probe fails.
+minimizing every stage in turn leaves the desktop empty. With `MERGE=1` it
+injects a test-only shortcut into a throwaway copy of the package to merge the
+top strip tile (the drop action without a pointer) and checks that the dragged
+window appears and is focused immediately, both for a plugin-hidden window and
+for one the user minimized by hand, and that the merged stage survives switching
+away and back. `--virtual` fails with a non-zero exit status if a probe fails.
 
 The script logs stage actions to the journal with a `[stage-manager]` prefix
 (start/stop, window grouped, stages merged, window split, minimized to strip),
