@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: MIT
+//
+// The left-edge stage strip for one output.
+//
+// The window spans the strip column for the full usable height of the output.
+// While a window of the shown stage covers that column, the strip slides away
+// and leaves a thin handle at the screen edge; hovering the handle peeks it
+// back in. While a thumbnail is dragged the same window temporarily covers the
+// whole output, so the drag can reach the drop zone over the shown stage.
+
+import QtQuick
+// Qualified on purpose: since KWin 6.8, org.kde.kwin exports its own
+// (uncreatable) `Window` type, which shadows QtQuick's when imported later.
+import QtQuick.Window as QW
+import org.kde.kwin
+import org.kde.kirigami as Kirigami
+import "../code/stagecore.mjs" as StageCore
+
+QW.Window {
+    id: strip
+
+    property var output: null
+    property var manager: null
+    // Bumped by main.qml whenever the stage model changes.
+    property int revision: 0
+    // Bumped on window moves/resizes; only the overlap check needs it.
+    property int geomRevision: 0
+    property int stripWidth: 180
+    property bool stripEnabled: true
+
+    // Snapshots refreshed from the manager by refresh(). They are plain
+    // properties rather than live bindings so QML doesn't complain about
+    // binding to non-notifyable `var` properties.
+    property var stages: []
+    property rect area: Qt.rect(0, 0, 0, 0)
+    property int cover: 0
+    property bool fullscreenBelow: false
+    property real aspect: 0.6
+
+    readonly property int pad: 14
+    readonly property int handleWidth: 2
+    readonly property int duration: 260
+
+    readonly property bool overlapped: cover !== 0
+    readonly property bool popupAbove: cover === 2
+    readonly property bool hasContent: stripEnabled && !fullscreenBelow && stages.length > 0
+    readonly property real tileWidth: stripWidth - 2 * pad
+
+    // --- state refresh -----------------------------------------------------
+    function refresh() {
+        if (!output)
+            return;
+        const name = String(output.name);
+        let a;
+        try {
+            a = Workspace.clientArea(KWin.MaximizeArea, output, Workspace.currentDesktop);
+        } catch (e) {
+            a = output.geometry;
+        }
+        area = Qt.rect(a.x, a.y, a.width, a.height);
+        aspect = output.geometry.height / Math.max(1, output.geometry.width);
+        stages = manager ? manager.stripStages(name) : [];
+        fullscreenBelow = manager ? manager.hasFullscreen(name) : false;
+        syncModel();
+        refreshCover();
+    }
+
+    function refreshCover() {
+        if (!output || !manager) {
+            cover = 0;
+            return;
+        }
+        cover = manager.stripCover(String(output.name), area.x, area.x + stripWidth);
+    }
+
+    onRevisionChanged: refresh()
+    onGeomRevisionChanged: refreshCover()
+    onOutputChanged: refresh()
+    onManagerChanged: refresh()
+    onStripEnabledChanged: refresh()
+    Component.onCompleted: refresh()
+
+    // --- show / hide -------------------------------------------------------
+    property bool peeking: false
+    // 0 = slid out, 1 = fully in. Everything visual follows this.
+    readonly property bool revealed: hasContent && !popupAbove && (!overlapped || peeking || dragging)
+    property real reveal: revealed ? 1 : 0
+    Behavior on reveal {
+        // Fast when a popup/menu opens on top so it isn't drawn over for long.
+        NumberAnimation { duration: strip.popupAbove ? 90 : strip.duration; easing.type: Easing.OutCubic }
+    }
+
+    onOverlappedChanged: if (!overlapped) peeking = false
+    onPopupAboveChanged: if (popupAbove) peeking = false
+    onHasContentChanged: if (!hasContent) endDrag(Qt.point(-1, -1))
+
+    Timer {
+        id: unpeek
+        interval: 350
+        onTriggered: if (!hover.hovered && !strip.dragging) strip.peeking = false
+    }
+
+    title: StageCore.STRIP_TITLE
+    color: "transparent"
+    // No Qt.Tool: it contains the Qt.Popup bit, which makes KWin treat the
+    // strip as a popup that grabs focus and is dismissed by the next click
+    // elsewhere. BypassWindowManagerHint stops KWin from re-centering it.
+    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.BypassWindowManagerHint
+    readonly property bool wantedVisible: hasContent || reveal > 0.001
+    visible: wantedVisible
+    // If anything outside QML hides the window, Qt replaces our binding with a
+    // plain false and the strip would never come back. Put the binding back.
+    onVisibleChanged: {
+        if (!visible && wantedVisible)
+            Qt.callLater(() => {
+                strip.visible = Qt.binding(() => strip.wantedVisible);
+            });
+    }
+
+    x: area.x
+    y: area.y
+    height: area.height
+    width: dragging ? area.width : (reveal > 0.001 || !overlapped ? stripWidth : handleWidth)
+
+    // --- stage list, kept in a ListModel so the view can animate changes ----
+    property var stageById: ({})
+    ListModel { id: stageModel }
+
+    function syncModel() {
+        const map = {};
+        const ids = [];
+        for (const s of stages) {
+            if (!s) continue;
+            map[s.id] = s;
+            ids.push(s.id);
+        }
+        stageById = map;
+        // Remove stages that left the strip first (so indices below line up).
+        for (let i = stageModel.count - 1; i >= 0; i--) {
+            if (ids.indexOf(stageModel.get(i).sid) < 0)
+                stageModel.remove(i);
+        }
+        // Then insert new ones and move existing ones into their new position.
+        for (let i = 0; i < ids.length; i++) {
+            let j = -1;
+            for (let k = i; k < stageModel.count; k++) {
+                if (stageModel.get(k).sid === ids[i]) {
+                    j = k;
+                    break;
+                }
+            }
+            if (j < 0)
+                stageModel.insert(i, { sid: ids[i] });
+            else if (j !== i)
+                stageModel.move(j, i, 1);
+        }
+    }
+
+    // --- dragging a strip stage onto the shown one --------------------------
+    property bool dragging: false
+    property var dragStage: null
+    property point dragPos: Qt.point(0, 0)
+    readonly property bool dropActive: dragging && dragPos.x > stripWidth
+
+    function beginDrag(stage, pos) {
+        dragStage = stage;
+        dragPos = pos;
+        dragging = true;
+    }
+
+    function endDrag(pos) {
+        const stage = dragStage;
+        const drop = dragging && pos.x > stripWidth;
+        dragging = false;
+        dragStage = null;
+        if (drop && stage && manager)
+            manager.mergeIntoActive(stage.id);
+    }
+
+    Item {
+        id: rootItem
+        anchors.fill: parent
+
+        HoverHandler {
+            id: hover
+            onHoveredChanged: {
+                if (hovered && strip.overlapped && !strip.popupAbove)
+                    strip.peeking = true;
+                else if (!hovered)
+                    unpeek.restart();
+            }
+        }
+
+        Item {
+            id: content
+            width: strip.stripWidth
+            height: parent.height
+            x: -(1 - strip.reveal) * (strip.stripWidth + 10)
+            opacity: strip.reveal
+
+            ListView {
+                id: stageList
+                x: strip.pad
+                width: strip.tileWidth
+                height: Math.min(contentHeight, parent.height - 2 * strip.pad)
+                anchors.verticalCenter: parent.verticalCenter
+                interactive: false
+                spacing: strip.pad
+                model: stageModel
+
+                delegate: StageTile {
+                    required property int sid
+                    width: stageList.width
+                    aspect: strip.aspect
+                    current: strip.stageById[sid]
+                    beingDragged: strip.dragging && strip.dragStage && strip.dragStage.id === sid
+                    onActivated: if (strip.manager) strip.manager.switchTo(sid)
+                    onDragStarted: pos => strip.beginDrag(stage, pos)
+                    onDragMoved: pos => strip.dragPos = pos
+                    onDragFinished: pos => strip.endDrag(pos)
+                }
+
+                // A stage you leave flies in from the screen; a stage you pick
+                // flies out toward it, roughly like macOS.
+                add: Transition {
+                    ParallelAnimation {
+                        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: strip.duration }
+                        NumberAnimation { property: "scale"; from: 1.35; to: 1; duration: strip.duration + 60; easing.type: Easing.OutCubic }
+                        NumberAnimation { property: "x"; from: strip.stripWidth; to: 0; duration: strip.duration + 60; easing.type: Easing.OutCubic }
+                    }
+                }
+                remove: Transition {
+                    ParallelAnimation {
+                        NumberAnimation { property: "opacity"; to: 0; duration: strip.duration }
+                        NumberAnimation { property: "scale"; to: 1.35; duration: strip.duration; easing.type: Easing.InCubic }
+                        NumberAnimation { property: "x"; to: strip.stripWidth; duration: strip.duration; easing.type: Easing.InCubic }
+                    }
+                }
+                displaced: Transition {
+                    NumberAnimation { properties: "x,y"; duration: strip.duration; easing.type: Easing.OutCubic }
+                    NumberAnimation { properties: "opacity,scale"; to: 1; duration: strip.duration }
+                }
+                move: Transition {
+                    NumberAnimation { properties: "x,y"; duration: strip.duration; easing.type: Easing.OutCubic }
+                }
+            }
+        }
+
+        // Drop target over the shown stage while a thumbnail is dragged.
+        Rectangle {
+            visible: strip.dragging
+            x: strip.stripWidth + 24
+            y: 24
+            width: Math.max(0, rootItem.width - x - 24)
+            height: Math.max(0, rootItem.height - 48)
+            radius: 18
+            color: Qt.alpha(Kirigami.Theme.highlightColor, strip.dropActive ? 0.22 : 0.08)
+            border.width: 2
+            border.color: Qt.alpha(Kirigami.Theme.highlightColor, strip.dropActive ? 0.9 : 0.35)
+            Behavior on color { ColorAnimation { duration: 120 } }
+
+            Text {
+                anchors.centerIn: parent
+                text: strip.dropActive ? "Release to add to this stage" : "Drag here to add to this stage"
+                color: "white"
+                style: Text.Outline
+                styleColor: Qt.alpha("black", 0.5)
+                font.pixelSize: 18
+            }
+        }
+
+        // The thumbnail following the pointer.
+        Item {
+            id: ghost
+            visible: strip.dragging
+            width: strip.tileWidth
+            height: Math.round(width * strip.aspect)
+            x: strip.dragPos.x - width / 2
+            y: strip.dragPos.y - height / 2
+            scale: strip.dropActive ? 1.25 : 1
+            Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+
+            WindowThumbnail {
+                anchors.fill: parent
+                client: strip.dragStage && strip.dragStage.windows.length ? strip.dragStage.windows[0] : null
+            }
+        }
+    }
+}
