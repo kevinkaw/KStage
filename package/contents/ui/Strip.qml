@@ -45,6 +45,16 @@ QW.Window {
     readonly property bool popupAbove: cover === 2
     readonly property bool hasContent: stripEnabled && !fullscreenBelow && stages.length > 0
     readonly property real tileWidth: stripWidth - 2 * pad
+    // Height of a collapsed tile (keep in sync with StageTile).
+    readonly property real collapsedTileHeight: Math.round(tileWidth * aspect) + 12
+    // Vertical position of the list computed from the collapsed tiles only,
+    // so expanding a grouped tile on hover does not move it out from under the
+    // pointer (tiles below it slide down instead).
+    readonly property real listTop: {
+        if (!stages.length) return pad;
+        const h = stages.length * collapsedTileHeight + (stages.length - 1) * pad;
+        return Math.max(pad, Math.round((height - h) / 2));
+    }
 
     // --- state refresh -----------------------------------------------------
     function refresh() {
@@ -201,9 +211,9 @@ QW.Window {
             ListView {
                 id: stageList
                 x: strip.pad
+                y: strip.listTop
                 width: strip.tileWidth
-                height: Math.min(contentHeight, parent.height - 2 * strip.pad)
-                anchors.verticalCenter: parent.verticalCenter
+                height: Math.max(0, parent.height - strip.pad - y)
                 interactive: false
                 spacing: strip.pad
                 model: stageModel
@@ -214,7 +224,16 @@ QW.Window {
                     aspect: strip.aspect
                     current: strip.stageById[sid]
                     beingDragged: strip.dragging && strip.dragStage && strip.dragStage.id === sid
-                    onActivated: if (strip.manager) strip.manager.switchTo(sid)
+                    onActivated: win => {
+                        if (!strip.manager)
+                            return;
+                        // Picking a card in a split grouped tile focuses that
+                        // window; a plain click shows the most recent window.
+                        if (win)
+                            strip.manager.switchToWindow(sid, win);
+                        else
+                            strip.manager.switchTo(sid);
+                    }
                     onDragStarted: pos => strip.beginDrag(stage, pos)
                     onDragMoved: pos => strip.dragPos = pos
                     onDragFinished: pos => strip.endDrag(pos)

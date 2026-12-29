@@ -154,7 +154,7 @@ QtObject {
         const r = makeRig();
         const a = r.ws.open({ cls: "kate", caption: "a" });
         const b = r.ws.open({ cls: "firefox", caption: "b" });
-        const c = r.ws.open({ cls: "kate", caption: "c" });
+        const c = r.ws.open({ cls: "gimp", caption: "c" });
         r.ws.setActive(c);
         r.sm.start();
         r.flush();
@@ -179,7 +179,7 @@ QtObject {
         const r = makeRig();
         const a = r.ws.open({ cls: "kate" });
         const b = r.ws.open({ cls: "firefox" });
-        const c = r.ws.open({ cls: "kate" });
+        const c = r.ws.open({ cls: "gimp" });
         r.ws.setActive(c);
         r.sm.start();
         r.flush();
@@ -722,7 +722,7 @@ QtObject {
         check(a.desktops[0] === r.ws.desktops[0], "picked window returns to its original desktop");
         check(b.desktops[0] === hidden, "previous stage parked");
 
-        const c = r.ws.add({ cls: "kate" });
+        const c = r.ws.add({ cls: "gimp" });
         r.flush();
         eq(c.desktops[0], r.ws.desktops[0], "new window starts on the normal desktop");
         eq(r.sm.stageOfWindow(c).ctx, "DP-1|d1", "new window's stage in original ctx");
@@ -1190,6 +1190,201 @@ QtObject {
         r.close();
     }
 
+    // --- similar windows are grouped by application --------------------------
+
+    function t_group_same_app() {
+        const r = makeRig();
+        const f1 = r.ws.open({ cls: "org.kde.dolphin", caption: "Downloads — Dolphin" });
+        const b = r.ws.open({ cls: "firefox", caption: "Firefox" });
+        r.ws.setActive(b);
+        r.sm.start();
+        r.flush();
+        const sf = r.sm.stageOfWindow(f1);
+        const sb = r.sm.stageOfWindow(b);
+        eq(r.sm.stages.size, 2, "two apps, two stages");
+
+        // A second file manager window joins the first one's stage instead of
+        // taking over as a separate stage.
+        const f2 = r.ws.add({ cls: "org.kde.dolphin", caption: "Home — Dolphin" });
+        r.flush();
+        eq(r.sm.stages.size, 2, "second window of the same app adds no stage");
+        eq(r.sm.stageOfWindow(f2).id, sf.id, "second Dolphin joins the first Dolphin's stage");
+        check(f1 !== f2, "distinct windows");
+        eq(r.sm.active.get(ctx1), sf.id, "the grouped stage comes on screen");
+        check(!f1.minimized && !f2.minimized && b.minimized, "both Dolphins visible, Firefox hidden");
+        eq(r.ws.activeWindow, f2, "new Dolphin focused");
+        eq(sf.members[0], r.sm.platform.id(f2), "new window is first in the group");
+
+        // Show Firefox: the Dolphin group goes to the strip as one tile that
+        // carries both windows (the hover split needs all of them).
+        r.sm.switchTo(sb.id);
+        r.flush();
+        eq(r.sm.stripStages("DP-1").length, 1, "one grouped tile in the strip");
+        const tile = r.sm.stripStages("DP-1")[0];
+        eq(tile.id, sf.id, "tile is the Dolphin stage");
+        eq(tile.count, 2, "badge count is 2 windows");
+        eq(tile.windows.length, 2, "tile exposes both windows for the hover split");
+        check(tile.windows[0] === f2 && tile.windows[1] === f1, "windows ordered most recent first");
+        eq(tile.title, "Home — Dolphin", "title comes from the front window");
+        check(f1.minimized && f2.minimized && !b.minimized, "Dolphin group hidden, Firefox shown");
+
+        // Picking the older Dolphin card in the split tile switches to the
+        // stage and focuses that particular window.
+        check(r.sm.switchToWindow(sf.id, f1), "switchToWindow succeeds");
+        r.flush();
+        eq(r.sm.active.get(ctx1), sf.id, "Dolphin stage active");
+        check(!f1.minimized && !f2.minimized && b.minimized, "both Dolphins visible, Firefox hidden");
+        eq(r.ws.activeWindow, f1, "the picked Dolphin is focused");
+        eq(sf.members[0], r.sm.platform.id(f1), "picked window becomes first in the group");
+        const rest = r.sm.stripStages("DP-1");
+        eq(rest.length, 1, "Firefox is the only stage left in the strip");
+        eq(rest[0].id, sb.id, "Firefox tile is in the strip");
+
+        // Picking a window that is not in the given stage falls back to the stage.
+        r.sm.switchTo(sb.id);
+        r.flush();
+        check(r.sm.switchToWindow(sf.id, b), "switchToWindow with a foreign window");
+        r.flush();
+        eq(r.sm.active.get(ctx1), sf.id, "falls back to showing the stage");
+        eq(r.ws.activeWindow, f1, "most recent window of the stage focused");
+        r.close();
+    }
+
+    function t_group_same_app_startup() {
+        const r = makeRig();
+        const f1 = r.ws.open({ cls: "org.kde.dolphin", caption: "one" });
+        const f2 = r.ws.open({ cls: "org.kde.dolphin", caption: "two" });
+        const b = r.ws.open({ cls: "firefox" });
+        r.ws.setActive(f1);
+        r.sm.start();
+        r.flush();
+        eq(r.sm.stages.size, 2, "two Dolphin windows already open become one group");
+        eq(r.sm.stageOfWindow(f2).id, r.sm.stageOfWindow(f1).id, "both in the same stage");
+        check(!f1.minimized && !f2.minimized && b.minimized, "shown Dolphin stage includes both windows");
+        eq(r.ws.activeWindow, f1, "focused window stays focused");
+        const strip = r.sm.stripStages("DP-1");
+        eq(strip.length, 1, "Firefox sits in the strip");
+        eq(strip[0].id, r.sm.stageOfWindow(b).id);
+        r.close();
+    }
+
+    function t_group_same_app_disabled() {
+        const r = makeRig({ GroupByClass: false });
+        const f1 = r.ws.open({ cls: "org.kde.dolphin", caption: "one" });
+        const b = r.ws.open({ cls: "firefox" });
+        r.ws.setActive(b);
+        r.sm.start();
+        r.flush();
+        const sf1 = r.sm.stageOfWindow(f1);
+        eq(r.sm.stages.size, 2, "two stages with grouping off");
+
+        const f2 = r.ws.add({ cls: "org.kde.dolphin", caption: "two" });
+        r.flush();
+        eq(r.sm.stages.size, 3, "second Dolphin gets its own stage when grouping is off");
+        const sf2 = r.sm.stageOfWindow(f2);
+        check(sf2.id !== sf1.id, "separate stages");
+        eq(r.sm.active.get(ctx1), sf2.id, "new window's stage takes over");
+        check(!f2.minimized && f1.minimized && b.minimized, "only the new Dolphin visible");
+        const strip = r.sm.stripStages("DP-1");
+        eq(strip.length, 2, "both old stages are separate tiles in the strip");
+        check(strip.some(s => s.id === sf1.id) && strip.some(s => s.id === r.sm.stageOfWindow(b).id),
+            "each window has its own tile");
+        r.close();
+    }
+
+    function t_group_same_app_split_and_detached() {
+        const r = makeRig();
+        const f1 = r.ws.open({ cls: "org.kde.dolphin", caption: "one" });
+        const f2 = r.ws.open({ cls: "org.kde.dolphin", caption: "two" });
+        const b = r.ws.open({ cls: "firefox" });
+        r.ws.setActive(f2);
+        r.sm.start();
+        r.flush();
+        const sf = r.sm.stageOfWindow(f1);
+        const sb = r.sm.stageOfWindow(b);
+        eq(r.sm.stages.size, 2, "Dolphins grouped at startup");
+
+        // Split Active Window still splits one window out of the group.
+        check(r.sm.splitActive(), "splitActive splits the focused Dolphin out");
+        r.flush();
+        const split = r.sm.stageOfWindow(f2);
+        check(split.id !== sf.id, "second Dolphin now has its own stage");
+        eq(sf.members.length, 1, "old stage keeps the first Dolphin");
+        eq(r.sm.active.get(ctx1), sf.id, "old Dolphin stage stays shown");
+
+        // A third Dolphin joins the most recent Dolphin stage instead of
+        // creating a third Dolphin stage.
+        const f3 = r.ws.add({ cls: "org.kde.dolphin", caption: "three" });
+        r.flush();
+        eq(sf.id, r.sm.stageOfWindow(f3).id, "third Dolphin joined the most recent Dolphin stage");
+        eq(sf.members.length, 2, "that stage now holds two Dolphins");
+        eq(r.sm.stages.size, 3, "three stages in total (two Dolphin stages + Firefox)");
+
+        // Minimizing a grouped window by hand parks it alone in the strip;
+        // a later Dolphin window must not be pulled into that parked stage.
+        check(sf.members.indexOf(r.sm.platform.id(f3)) >= 0, "f3 is in the shown Dolphin stage");
+        f3.minimized = true;
+        r.flush();
+        const parked = r.sm.stageOfWindow(f3);
+        eq(parked.members.length, 1, "hand-minimized Dolphin parked alone");
+        check(!!parked.detached, "its stage is detached");
+        check(split.id !== parked.id, "parked is a fresh stage, not the split one");
+        const f4 = r.ws.add({ cls: "org.kde.dolphin", caption: "four" });
+        r.flush();
+        const sf4 = r.sm.stageOfWindow(f4);
+        check(sf4.id !== parked.id, "new Dolphin does not join the parked minimized stage");
+        check(sf4.id === split.id || sf4.id === sf.id, "it joins a non-parked Dolphin stage");
+        check(!f4.minimized, "new Dolphin visible");
+        check(f3.minimized, "parked Dolphin stays minimized");
+        check(r.sm.stripStages("DP-1").some(s => s.id === parked.id), "parked Dolphin still in the strip");
+        r.close();
+    }
+
+    function t_group_same_app_desktop() {
+        const r = makeRig({ HidingStrategy: 1 });
+        const f1 = r.ws.open({ cls: "org.kde.dolphin" });
+        const f2 = r.ws.open({ cls: "org.kde.dolphin" });
+        const b = r.ws.open({ cls: "firefox" });
+        r.ws.setActive(b);
+        r.sm.start();
+        r.flush();
+        eq(r.sm.stages.size, 2, "grouped on desktop strategy");
+        const sf = r.sm.stageOfWindow(f1);
+        eq(r.sm.stageOfWindow(f2).id, sf.id, "both Dolphins one stage");
+        check(f1.desktops[0] === f2.desktops[0] && f1.desktops[0].name === Core.HIDDEN_DESKTOP_NAME,
+            "group parked together on hidden desktop");
+        r.sm.switchToWindow(sf.id, f1);
+        r.flush();
+        check(f1.desktops[0] === r.ws.desktops[0] && f2.desktops[0] === r.ws.desktops[0],
+            "picking one Dolphin restores the whole group");
+        check(!f1.minimized && !f2.minimized, "both Dolphins visible");
+        eq(r.ws.activeWindow, f1, "picked Dolphin focused");
+        r.close();
+    }
+
+    function t_group_same_app_move() {
+        const r = makeRig();
+        const a = r.ws.open({ cls: "org.kde.dolphin", caption: "a", output: r.ws.screens[0] });
+        const b = r.ws.open({ cls: "firefox", caption: "b", output: r.ws.screens[0] });
+        const c = r.ws.open({ cls: "org.kde.dolphin", caption: "c", output: r.ws.screens[1] });
+        r.ws.setActive(c);
+        r.sm.start();
+        r.flush();
+        eq(r.sm.stages.size, 3, "Dolphins on different outputs start separate");
+        const sa = r.sm.stageOfWindow(a);
+        const sc = r.sm.stageOfWindow(c);
+        check(sa.id !== sc.id, "different contexts");
+
+        c.output = r.ws.screens[0];
+        c.outputChanged.emit();
+        r.flush();
+        eq(r.sm.stages.size, 2, "moved Dolphin joins the Dolphin stage on that output");
+        eq(r.sm.stageOfWindow(c).id, sa.id, "same stage as the first Dolphin");
+        check(!c.minimized && !a.minimized && b.minimized, "Dolphin group shown, Firefox hidden");
+        eq(r.ws.activeWindow, c, "moved window stays active");
+        r.close();
+    }
+
     // -----------------------------------------------------------------------
     // Runner
     // -----------------------------------------------------------------------
@@ -1231,6 +1426,12 @@ QtObject {
             ["merge shows dragged window", t_merge_shows_dragged],
             ["merge restores hand-minimized window", t_merge_hand_minimized],
             ["merge restores hand-minimized window (desktop strategy)", t_merge_hand_minimized_desktop],
+            ["group same app", t_group_same_app],
+            ["group same app at startup", t_group_same_app_startup],
+            ["group same app disabled", t_group_same_app_disabled],
+            ["group same app split and detached", t_group_same_app_split_and_detached],
+            ["group same app on hidden-desktop strategy", t_group_same_app_desktop],
+            ["group same app after moving outputs", t_group_same_app_move],
         ];
         for (const [name, fn] of tests) {
             runner.current = name;

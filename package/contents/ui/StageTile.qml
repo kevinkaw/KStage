@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 //
-// One stage in the strip: up to three stacked live thumbnails, the front
-// window's app icon and a window-count badge. Click to switch to the stage;
-// drag and release over the shown stage to merge the two (the strip window
-// handles the actual drag, the tile only reports pointer positions).
+// One stage in the strip: live thumbnails, the front window's app icon and a
+// window-count badge. A stage holding several windows is drawn as a stack;
+// hovering it splits the stack into one thumbnail per window (with titles) so
+// a specific window can be picked. Click to switch to the stage (or the card
+// under the pointer); drag and release over the shown stage to merge the two
+// (the strip window handles the actual drag, the tile only reports pointer
+// positions).
 
 import QtQuick
 import org.kde.kwin
@@ -20,52 +23,125 @@ Item {
     property real aspect: 0.6
     property bool beingDragged: false
 
-    signal activated
+    signal activated(var win)
     signal dragStarted(point scenePos)
     signal dragMoved(point scenePos)
     signal dragFinished(point scenePos)
 
     onCurrentChanged: if (current) stage = current
 
-    height: Math.round(width * aspect) + 12
-    opacity: beingDragged ? 0.3 : 1
-    Behavior on opacity { NumberAnimation { duration: 150 } }
+    readonly property var winList: stage && stage.windows ? stage.windows : []
+    readonly property int winCount: winList.length
+    readonly property bool grouped: winCount > 1
+
+    readonly property real cardHeight: Math.round(width * aspect)
+    readonly property real fanGap: 8
+    readonly property real fanStride: cardHeight + fanGap
+
+    // Hovering a grouped tile fans it out into separate thumbnails; starting a
+    // drag collapses it again so only the drag ghost moves.
+    property bool hovering: false
+    readonly property bool expanded: hovering && grouped && !beingDragged
+
+    // Collapsed: one stack card plus room for the stack offsets. Expanded: one
+    // full card per window, separated by fanGap.
+    height: expanded
+        ? Math.max(1, winCount) * cardHeight + Math.max(0, winCount - 1) * fanGap
+        : cardHeight + 12
+    Behavior on height { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
 
     Item {
         id: visual
         width: tile.width
         height: tile.height
-        scale: pointer.containsMouse && !tile.beingDragged ? 1.06 : 1
+        scale: pointer.containsMouse && !tile.beingDragged && !tile.expanded ? 1.06 : 1
         Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
-        // A dark card behind everything, visible around the stack edges.
-        Rectangle {
-            x: 6
-            y: 6
-            width: visual.width - 12
-            height: visual.height - 12
-            radius: 8
-            color: Qt.rgba(0, 0, 0, 0.4)
-        }
-
         Repeater {
-            // windows[0] is the stage's most recent window and is drawn on top.
-            model: tile.stage ? tile.stage.windows : []
-            delegate: WindowThumbnail {
+            // windows[0] is the stage's most recent window.
+            model: tile.winList
+            delegate: Item {
+                id: card
                 required property var modelData
                 required property int index
-                client: modelData
-                z: -index
-                x: index * 6
-                y: index * 6
-                width: visual.width - 12
-                height: visual.height - 12
-                opacity: 1 - index * 0.2
+                readonly property bool active: tile.expanded && pointer.hoveredIndex === index
+                readonly property string title: {
+                    const w = card.modelData;
+                    return w ? String(w.captionNormal || w.caption || "") : "";
+                }
+                // Collapsed: at most three stacked cards. Expanded: every window.
+                visible: tile.expanded || index < 3
+                width: tile.width - (tile.expanded ? 0 : 12)
+                height: tile.cardHeight
+                x: tile.expanded ? 0 : index * 6
+                y: tile.expanded ? index * tile.fanStride : index * 6
+                z: tile.expanded ? (card.active ? 2 : 1) : -index
+                opacity: tile.expanded ? 1 : 1 - index * 0.2
+
+                Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                Behavior on y { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                Behavior on width { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                Behavior on opacity { NumberAnimation { duration: 160 } }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 8
+                    color: Qt.rgba(0, 0, 0, 0.45)
+                    border.width: card.active ? 2 : (tile.expanded ? 1 : 0)
+                    border.color: card.active
+                        ? Kirigami.Theme.highlightColor
+                        : Qt.rgba(1, 1, 1, 0.18)
+                    Behavior on border.color { ColorAnimation { duration: 100 } }
+                    Behavior on border.width { NumberAnimation { duration: 100 } }
+                }
+
+                WindowThumbnail {
+                    anchors.fill: parent
+                    anchors.margins: tile.expanded ? 4 : 3
+                    client: card.modelData
+                }
+
+                // Expanded cards carry the window title so the windows of one
+                // application can be told apart.
+                Rectangle {
+                    visible: tile.expanded
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 4
+                    height: 22
+                    radius: 6
+                    color: Qt.rgba(0, 0, 0, 0.68)
+
+                    Kirigami.Icon {
+                        id: captionIcon
+                        anchors.left: parent.left
+                        anchors.leftMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 14
+                        height: 14
+                        source: card.modelData ? card.modelData.icon : ""
+                    }
+                    Text {
+                        anchors.left: captionIcon.right
+                        anchors.leftMargin: 4
+                        anchors.right: parent.right
+                        anchors.rightMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: card.title
+                        color: "white"
+                        font.pixelSize: 10
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                        wrapMode: Text.NoWrap
+                    }
+                }
             }
         }
 
         Kirigami.Icon {
-            source: tile.stage && tile.stage.windows.length ? tile.stage.windows[0].icon : ""
+            visible: !tile.expanded
+            source: tile.winList.length ? tile.winList[0].icon : ""
             width: Kirigami.Units.iconSizes.medium
             height: width
             anchors.left: parent.left
@@ -78,7 +154,7 @@ Item {
         // Window-count badge: says how many windows this stage holds when it
         // holds more than one (the stacked cards behind the front thumbnail).
         Rectangle {
-            visible: tile.stage && tile.stage.count > 1
+            visible: tile.grouped && !tile.expanded
             z: 10
             anchors.right: parent.right
             anchors.bottom: parent.bottom
@@ -109,6 +185,18 @@ Item {
         property point pressPos
         property bool dragging: false
 
+        // Which expanded card is under the pointer (-1 outside them / in a gap).
+        readonly property int hoveredIndex: {
+            if (!tile.expanded || !containsMouse)
+                return -1;
+            const i = Math.floor(mouseY / tile.fanStride);
+            if (i < 0 || i >= tile.winCount)
+                return -1;
+            return (mouseY - i * tile.fanStride) <= tile.cardHeight ? i : -1;
+        }
+
+        onEntered: tile.hovering = true
+        onExited: tile.hovering = false
         onPressed: m => {
             pressPos = Qt.point(m.x, m.y);
             dragging = false;
@@ -128,8 +216,15 @@ Item {
             if (dragging) {
                 dragging = false;
                 tile.dragFinished(tile.mapToItem(null, m.x, m.y));
+                return;
+            }
+            if (tile.expanded) {
+                const i = Math.floor(m.y / tile.fanStride);
+                const inCard = i >= 0 && i < tile.winCount && (m.y - i * tile.fanStride) <= tile.cardHeight;
+                if (inCard && tile.winList[i])
+                    tile.activated(tile.winList[i]);
             } else {
-                tile.activated();
+                tile.activated(null);
             }
         }
         onCanceled: {

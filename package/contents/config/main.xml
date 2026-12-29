@@ -38,7 +38,7 @@
       <default>true</default>
     </entry>
     <entry name="GroupByClass" type="Bool">
-      <label>New windows join the stage their application was grouped into</label>
+      <label>Group windows of the same application into one stage (hover a grouped tile in the strip to split it into its windows)</label>
       <default>true</default>
     </entry>
     <entry name="FloatFixedSizeWindows" type="Bool">

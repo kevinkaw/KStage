@@ -5,6 +5,7 @@
 #   tools/nested-session.sh --virtual    # headless smoke test (virtual backend)
 #   OUTPUTS=2 tools/nested-session.sh    # two outputs
 #   STRATEGY=desktop tools/nested-session.sh --virtual   # hidden-desktop strategy
+#   GROUP=1 tools/nested-session.sh --virtual            # similar-app grouping
 #
 # The nested session writes a test config (StripWidth=220, chosen hiding
 # strategy), opens three KWrite windows, loads the script and runs probes that
@@ -33,10 +34,15 @@ backend=()
 virtual=0
 [[ ${1:-} == --virtual ]] && { backend=(--virtual); virtual=1; }
 
+GROUP=${GROUP:-0}
+
 # Isolated KWin config for the script (module's config group is [Script-kwin-stage-manager]).
 XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kwin-stage-manager" --key StripWidth "$STRIP_WIDTH"
 XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kwin-stage-manager" --key HidingStrategy "$STRATEGY_ID"
 XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kwin-stage-manager" --key MaxVisibleStages 6
+# The standard probes open three KWrite windows and expect three separate
+# stages, so similar-app grouping is turned off unless GROUP=1 exercises it.
+XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kwin-stage-manager" --key GroupByClass "$([[ $GROUP == 1 ]] && echo true || echo false)"
 
 probe_header() {
     cat <<'EOF'
@@ -92,6 +98,47 @@ else print("PROBE FAIL one.txt window not found");
 EOF
 } > "$work/probeB.js"
 
+# GROUP=1: with similar-app grouping on, the three KWrite windows share one
+# stage and all stay visible together instead of only one at a time.
+if [[ $GROUP == 1 ]]; then
+    {
+        probe_header
+        cat <<'EOF'
+const ks = kwrites();
+const visible = ks.filter(w => !w.minimized && onNormal(w));
+for (const w of ks)
+    print("PROBE group-window | " + name(w) + " minimized=" + w.minimized + " on-normal=" + onNormal(w));
+print("PROBE group initial-visible=" + visible.length + " [" + visible.map(name).join(", ") + "]");
+if (ks.length !== 3) print("PROBE FAIL group initial: expected 3 kwrite windows, got " + ks.length);
+else if (visible.length !== 3) print("PROBE FAIL group initial: expected all 3 kwrite windows visible in one stage, got " + visible.length);
+// With everything in one visible stage the hidden desktop may never be needed.
+else if (workspace.desktops.length < 1 || workspace.desktops.length > __DESKTOPS__) print("PROBE FAIL group initial: expected 1-__DESKTOPS__ desktops, got " + workspace.desktops.length);
+else print("PROBE PASS initial | 3 kwrite windows grouped into one stage and visible together");
+const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
+if (one) { print("PROBE focus | " + name(one)); workspace.activeWindow = one; }
+else print("PROBE FAIL one.txt window not found");
+EOF
+    } | sed "s/__DESKTOPS__/$EXPECT_DESKTOPS/g" > "$work/probeA.js"
+    {
+        probe_header
+        cat <<'EOF'
+const two = kwrites().find(w => name(w).indexOf("two.txt") >= 0);
+if (two) { print("PROBE focus | " + name(two)); workspace.activeWindow = two; }
+else print("PROBE FAIL two.txt window not found");
+EOF
+    } > "$work/probeB.js"
+    {
+        probe_header
+        cat <<'EOF'
+const ks = kwrites();
+const visible = ks.filter(w => !w.minimized && onNormal(w));
+const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
+if (ks.length !== 3 || visible.length !== 3) print("PROBE FAIL group switch: expected all 3 kwrite windows visible, got " + visible.length + " [" + visible.map(name).join(", ") + "]");
+else if (!one || one.minimized) print("PROBE FAIL group switch: one.txt not visible");
+else print("PROBE PASS switch | all 3 kwrite windows stayed visible after focusing two.txt");
+EOF
+    } > "$work/probeC.js"
+else
 # Probe C: one.txt must now be the only visible window and the previous stage
 # must be hidden again.
 {
@@ -111,6 +158,7 @@ else if (!stripWidthOk()) print("PROBE FAIL strip missing or wrong width after s
 else print("PROBE PASS switch");
 EOF
 } | sed "s/__WIDTH__/$STRIP_WIDTH/g" > "$work/probeC.js"
+fi
 
 # Probes D/E/F (only with OVERLAP=1): a maximized window covers the strip
 # column (MaximizedPolicy=2 lets it overlap), so the strip slides away to its
@@ -449,6 +497,6 @@ if [[ $virtual == 1 ]]; then
         rm -rf "$work"
         exit 1
     fi
-    echo "nested-session: OK (strategy=$STRATEGY, overlap=$OVERLAP, minimize=$MINIMIZE, merge=$MERGE, kwin exit $kwin_status)"
+    echo "nested-session: OK (strategy=$STRATEGY, overlap=$OVERLAP, minimize=$MINIMIZE, merge=$MERGE, group=$GROUP, kwin exit $kwin_status)"
 fi
 rm -rf "$work"

@@ -15,6 +15,13 @@ two-output setups, both hiding strategies, nested `kwin_wayland` sessions).
 - One active stage per output and virtual desktop; the rest are hidden.
 - Left-edge strip with live stacked `WindowThumbnail`s, app icon and, for
   stages holding more than one window, a `N windows` badge.
+- **Similar apps group together**: with *Group windows of the same application*
+  enabled, a second Dolphin / Konsole / Firefox window joins the stage that
+  already holds a window of that application (instead of taking over the
+  screen as a new stage). Hover a grouped tile to split it into one live
+  thumbnail per window with its title; click a card to switch to the stage
+  with that window focused. Turn the grouping checkbox off to give every
+  window its own stage.
 - Two hiding strategies: minimize windows (default) or park them on a
   hidden virtual desktop.
 - **Minimizing sends the window back to the strip**: minimize the shown window
@@ -103,7 +110,7 @@ restarted** (toggle it off and on, or log out and back in).
 | `AutoSwitchOnFocus` | true | Switch to a hidden window's stage when it receives focus from Alt+Tab, the taskbar or a notification. |
 | `MaximizedPolicy` | 0 | For maximized or quick-tiled windows under the strip: `0` = shrink, `1` = shift right keeping size, `2` = leave alone (the strip slides away). |
 | `KeepWindowsClear` | true | When a normal window opens or is maximized over the strip column, move/shrink it to clear the strip. Windows you drag there yourself are left alone; the strip slides away instead. |
-| `GroupByClass` | true | New windows of an app that belongs to a group open in that group's stage. |
+| `GroupByClass` | true | Group windows of the same application into one stage: new windows, moved windows and windows from another output/desktop join the stage their app already has (and existing same-app stages are merged). Hover a grouped tile in the strip to split it into its windows. When off, every window gets its own stage. |
 | `FloatFixedSizeWindows` | true | Windows that open fixed-size (cannot be resized/maximized) or always-on-top get no stage and float over every stage. |
 | `PersistGroups` | false | Save grouped application classes to `~/.config/kwin-stage-managerrc`. |
 | `ShowStripOnStart` | true | Show the strip when the script starts; *Toggle Strip* flips it at runtime. |
@@ -136,17 +143,21 @@ Rebind them in *System Settings → Shortcuts → KWin*, where they appear as
 - Hover the thin **edge handle** when the strip has slid away for a covering
   window to peek at the thumbnails; they stay while the pointer is over them.
 
-New windows always become their own stage and take over the screen, except
-when their application is grouped (then they join that group's stage) or when
-they open minimized (they get a stage but stay in the strip). Dialogs follow
-their parent window and are hidden and restored with it.
+New windows become their own stage and take over the screen, except when they
+open minimized (they get a stage but stay in the strip), or when *Group windows
+of the same application* is on and their application already has a stage: then
+they join that stage and come to the front with it. Dialogs follow their parent
+window and are hidden and restored with it.
 
 A stage that holds more than one window (after grouping) draws them as stacked
 thumbnails and shows a `2 windows` (or `3 windows`, …) badge in its
-bottom-right corner. Up to three windows are stacked; the number in the badge
-is always the full count. To break a group up again, switch to that stage (so
-its windows are on screen), focus the window that should leave the group and
-press `Meta+Alt+U` (Split Active Window).
+bottom-right corner. Up to three windows are stacked while collapsed; the
+number in the badge is always the full count. **Hover** a grouped tile and the
+stack fans out into one tile per window, each with the window's icon and title;
+click one to switch to the stage and focus that window. Moving the pointer away
+folds it back. To break a group up again, switch to that stage (so its windows
+are on screen), focus the window that should leave the group and press
+`Meta+Alt+U` (Split Active Window).
 
 ## How it works
 
@@ -202,7 +213,7 @@ scripts/install.sh, uninstall.sh  helpers for the user install
 ## Testing
 
 ```sh
-# unit tests (362 assertions, pure logic against fake KWin objects)
+# unit tests (429 assertions, pure logic against fake KWin objects)
 QT_QPA_PLATFORM=offscreen qml6 tests/run-tests.qml
 
 # nested KWin sessions — isolated config, never touches your session
@@ -212,6 +223,8 @@ OVERLAP=1 tools/nested-session.sh --virtual           # strip slides away / retu
 MINIMIZE=1 tools/nested-session.sh --virtual          # minimize -> strip -> restore
 MERGE=1 tools/nested-session.sh --virtual             # drag-merge shows the window at once
 MERGE=1 STRATEGY=desktop tools/nested-session.sh --virtual
+GROUP=1 tools/nested-session.sh --virtual             # similar KWrite windows grouped into one stage
+GROUP=1 STRATEGY=desktop tools/nested-session.sh --virtual
 OUTPUTS=2 tools/nested-session.sh --virtual           # two outputs
 tools/nested-session.sh                               # interactive windowed session
 
@@ -229,10 +242,15 @@ cleanup), the minimize-to-strip behaviour (stage hand-over, split-off of a
 minimized window from a grouped stage, taskbar restore, sequential minimizes,
 auto-switch off, shutdown, floating windows, hidden-desktop strategy), and
 drag-merge (a dragged window is shown and focused at once, a hand-minimized
-dragged window is restored, and switching away and back keeps both visible).
+dragged window is restored, and switching away and back keeps both visible),
+and similar-app grouping (a second window joins its app's stage, grouping can
+be turned off, hover-split exposes all windows and picking one focuses it,
+splitting/parking a window keeps new windows out of a hand-minimized stage,
+both hiding strategies, and moving a window to another output merges it into
+that output's stage of the same app).
 
 The nested harness loads the real script into a throwaway `kwin_wayland`, opens
-three KWrite windows and runs probes inside KWin to verify that exactly one
+three KWrite windows (with similar-app grouping turned off unless `GROUP=1`) and runs probes inside KWin to verify that exactly one
 stage is visible, that focusing a parked window switches stages, that the strip
 has the configured width, that it slides away under a covering window and comes
 back, and with `MINIMIZE=1` that minimizing the shown window hands over to the
@@ -242,7 +260,9 @@ injects a test-only shortcut into a throwaway copy of the package to merge the
 top strip tile (the drop action without a pointer) and checks that the dragged
 window appears and is focused immediately, both for a plugin-hidden window and
 for one the user minimized by hand, and that the merged stage survives switching
-away and back. `--virtual` fails with a non-zero exit status if a probe fails.
+away and back. With `GROUP=1` the three KWrite windows are expected to share
+one stage and stay visible together while focus moves between them. `--virtual`
+fails with a non-zero exit status if a probe fails.
 
 The script logs stage actions to the journal with a `[stage-manager]` prefix
 (start/stop, window grouped, stages merged, window split, minimized to strip),

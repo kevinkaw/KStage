@@ -10,7 +10,7 @@
 // Runs inside QML's V4 engine, so keep to ES2017: no class fields, no private
 // members, no top-level await.
 
-export const VERSION = "1.1.1";
+export const VERSION = "1.2.0";
 export const Strategy = Object.freeze({ Minimize: "minimize", HiddenDesktop: "desktop" });
 export const ClearancePolicy = Object.freeze({ Shrink: 0, Offset: 1, Off: 2 });
 
@@ -385,6 +385,9 @@ export class StageManager {
         if (this.config.groupByClass) {
             const token = this.affinity.get(w.resourceClass);
             if (token !== undefined) st = this.findStageByToken(ctx, token, id);
+            // Similar windows are grouped: a second Dolphin window joins the
+            // stage that already holds a Dolphin window.
+            if (!st) st = this.findStageByClass(ctx, w.resourceClass, id);
         }
         if (!st) st = this.newStage(ctx);
         st.members.unshift(id);
@@ -420,6 +423,24 @@ export class StageManager {
                 if (m === exceptId) return false;
                 const mw = this.windows.get(m);
                 return mw && this.affinity.get(mw.resourceClass) === token;
+            });
+            if (hit && (!best || st.lastUsed > best.lastUsed)) best = st;
+        }
+        return best;
+    }
+
+    // Most recently used stage of this ctx that already holds a window of the
+    // same application. Parked ("detached") stages are skipped: a window the
+    // user minimized by hand stays in the strip instead of being pulled back.
+    findStageByClass(ctx, cls, exceptId) {
+        if (!cls) return null;
+        let best = null;
+        for (const [, st] of this.stages) {
+            if (st.ctx !== ctx || st.detached) continue;
+            const hit = st.members.some(m => {
+                if (m === exceptId) return false;
+                const mw = this.windows.get(m);
+                return mw && mw.resourceClass === cls;
             });
             if (hit && (!best || st.lastUsed > best.lastUsed)) best = st;
         }
@@ -485,7 +506,9 @@ export class StageManager {
                 const wins = st.members.map(m => this.windows.get(m)).filter(Boolean);
                 return {
                     id: st.id,
-                    windows: wins.slice(0, 3),
+                    // All windows: the tile stacks up to three while collapsed
+                    // and splits into one thumbnail per window on hover.
+                    windows: wins,
                     count: wins.length,
                     title: wins.length ? String(wins[0].captionNormal || wins[0].caption || "") : "",
                 };
@@ -600,6 +623,27 @@ export class StageManager {
             });
         }
         this.emit("switch");
+    }
+
+    // Pick one particular window of a stage (clicking its card in a split,
+    // hovered grouped tile): switch to the stage and focus that window.
+    switchToWindow(stageId, win) {
+        const st = this.stages.get(stageId);
+        if (!st) return false;
+        let w = win ? this.managedRoot(win) : null;
+        if (w && this.stageOfWindow(w) !== st) w = null;
+        if (!w) {
+            this.switchTo(stageId);
+            return true;
+        }
+        const id = this.platform.id(w);
+        const i = st.members.indexOf(id);
+        if (i > 0) {
+            st.members.splice(i, 1);
+            st.members.unshift(id);
+        }
+        this.switchTo(st.id, { focus: w });
+        return true;
     }
 
     // Clicking the desktop: send the shown stage to the strip so the desktop is
@@ -727,6 +771,46 @@ export class StageManager {
         this.unifyAffinity(to);
     }
 
+    // With similar-app grouping on, stages in a ctx that hold windows of the
+    // same application are brought together (e.g. a window moved to another
+    // output or desktop where its app already has a stage). A stage that was
+    // already in the context keeps its identity over one that just moved in;
+    // among equals the most recently used stage wins. Parked (detached) stages
+    // are left alone.
+    mergeSameClassStages(ctx, landed) {
+        if (!this.config.groupByClass) return false;
+        landed = landed || new Set();
+        let merged = false;
+        const ordered = this.stagesIn(ctx).filter(st => !st.detached).sort((a, b) => {
+            const la = landed.has(a.id) ? 0 : 1;
+            const lb = landed.has(b.id) ? 0 : 1;
+            if (la !== lb) return lb - la;
+            return b.lastUsed - a.lastUsed;
+        });
+        const targetByClass = new Map();
+        for (const st of ordered) {
+            for (const id of st.members) {
+                const w = this.windows.get(id);
+                const cls = w && w.resourceClass;
+                if (cls && !targetByClass.has(cls)) targetByClass.set(cls, st);
+            }
+        }
+        for (const st of ordered) {
+            if (!this.stages.has(st.id)) continue;
+            for (const id of st.members.slice()) {
+                const w = this.windows.get(id);
+                const cls = w && w.resourceClass;
+                if (!cls) continue;
+                const target = targetByClass.get(cls);
+                if (target && target !== st && this.stages.has(target.id) && this.stages.has(st.id)) {
+                    this.moveWindow(id, st, target);
+                    merged = true;
+                }
+            }
+        }
+        return merged;
+    }
+
     // All app classes in a stage share one token, so a new window of any of
     // those classes joins this stage instead of starting its own.
     unifyAffinity(st) {
@@ -759,6 +843,7 @@ export class StageManager {
         if (classify(w, this.platform) !== "manage") return;
         const st = this.adopt(w);
         if (!st) return;
+        if (st.members.length > 1) this.platform.log("new window joined stage " + st.id);
         if (w.minimized) {
             // Started minimized: file it under its stage, leave it alone.
             this.emit("added");
@@ -933,6 +1018,7 @@ export class StageManager {
 
     reconcile() {
         const touched = new Set();
+        const landed = new Set(); // stages that changed context
 
         for (const st of Array.from(this.stages.values())) {
             const groups = new Map(); // ctx -> [ids], keeping MRU order
@@ -973,6 +1059,7 @@ export class StageManager {
                 touched.add(st.ctx);
                 if (this.active.get(st.ctx) === st.id) this.active.delete(st.ctx);
                 st.ctx = keepCtx;
+                landed.add(st.id);
             }
         }
 
@@ -982,6 +1069,12 @@ export class StageManager {
             if (this.windowStage.has(id) || classify(w, this.platform) !== "manage") continue;
             const st = this.adopt(w);
             if (st) touched.add(st.ctx);
+        }
+
+        // Similar-app grouping also applies when a stage just landed in a
+        // context that already has a stage of the same application.
+        if (this.config.groupByClass) {
+            for (const ctx of Array.from(touched)) this.mergeSameClassStages(ctx, landed);
         }
 
         // Restore the one-visible-stage invariant wherever things moved.
