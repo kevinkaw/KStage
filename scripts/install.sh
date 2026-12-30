@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install or upgrade the Stage Manager KWin script for the current user and
+# Install or upgrade the KStage KWin script for the current user and
 # enable it in the running Plasma session.
 #
 #   scripts/install.sh               install/upgrade and enable
@@ -13,7 +13,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 pkg="$here/package"
-id=kwin-stage-manager
+id=kstage
 
 enable=1
 reconfigure=1

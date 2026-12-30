@@ -1,4 +1,4 @@
-# Stage Manager for KDE Plasma 6
+# KStage for KDE Plasma 6
 
 .PHONY: all test check nested nested-desktop nested-overlap nested-minimize nested-merge nested-group nested-2outputs install uninstall clean
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Stage Manager for KDE Plasma 6 (KWin 6, Wayland) — entry point.
+// KStage — macOS-style Stage Manager for KDE Plasma 6 (KWin 6, Wayland) — entry point.
 //
 // All window/stage logic lives in ../code/stagecore.mjs. This file reads the
 // configuration, wires the manager to KWin, registers shortcuts and creates one
@@ -28,12 +28,17 @@ Item {
         MaxVisibleStages: KWin.readConfig("MaxVisibleStages", 6),
         HidingStrategy: KWin.readConfig("HidingStrategy", 0),
         AutoSwitchOnFocus: KWin.readConfig("AutoSwitchOnFocus", true),
-        MaximizedPolicy: KWin.readConfig("MaximizedPolicy", 0),
+        MaximizedPolicy: KWin.readConfig("MaximizedPolicy", 2),
         KeepWindowsClear: KWin.readConfig("KeepWindowsClear", true),
         GroupByClass: KWin.readConfig("GroupByClass", true),
         FloatFixedSizeWindows: KWin.readConfig("FloatFixedSizeWindows", true),
         PersistGroups: KWin.readConfig("PersistGroups", false),
         ShowStripOnStart: KWin.readConfig("ShowStripOnStart", true),
+        StripPosition: KWin.readConfig("StripPosition", 0),
+        TileRotation: KWin.readConfig("TileRotation", 25),
+        TileShadow: KWin.readConfig("TileShadow", 0),
+        WindowCountStyle: KWin.readConfig("WindowCountStyle", 0),
+        NewWindowPolicy: KWin.readConfig("NewWindowPolicy", 1),
     })
 
     // Cross-session memory of grouped app classes. KWin scripts can read their
@@ -41,7 +46,7 @@ Item {
     // QtCore.Settings (needs Qt >= 6.5 for `location`).
     Settings {
         id: store
-        location: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/kwin-stage-managerrc"
+        location: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/kstagerc"
         category: "Groups"
         property string affinity: "{}"
     }
@@ -89,7 +94,7 @@ Item {
         detach = StageCore.attachToWorkspace(sm, Workspace);
         manager = sm;
         sm.start();
-        console.info("[stage-manager] started: v" + StageCore.VERSION + ", strategy=" + cfg.strategy + ", stages=" + sm.stages.size);
+        console.info("[kstage] started: v" + StageCore.VERSION + ", strategy=" + cfg.strategy + ", stages=" + sm.stages.size);
     }
 
     // KWin destroys the QML root when the script is unloaded (disabled in
@@ -101,38 +106,38 @@ Item {
             detach();
         if (manager)
             manager.shutdown();
-        console.info("[stage-manager] stopped");
+        console.info("[kstage] stopped");
     }
 
     // ShortcutHandler is the declarative-script counterpart of the imperative
     // registerShortcut(); both show up under System Settings > Shortcuts > KWin.
     ShortcutHandler {
-        name: "Stage Manager: Previous Stage"
-        text: "Stage Manager: Switch to the previous stage"
+        name: "KStage: Previous Stage"
+        text: "KStage: Switch to the previous stage"
         sequence: "Meta+Alt+Tab"
         onActivated: if (root.manager) root.manager.switchToPrevious(root.activeOutputName())
     }
     ShortcutHandler {
-        name: "Stage Manager: Next Stage"
-        text: "Stage Manager: Cycle through the stages"
+        name: "KStage: Next Stage"
+        text: "KStage: Cycle through the stages"
         sequence: "Meta+Alt+Shift+Tab"
         onActivated: if (root.manager) root.manager.cycleStages(root.activeOutputName())
     }
     ShortcutHandler {
-        name: "Stage Manager: Add Window to Previous Stage"
-        text: "Stage Manager: Add active window to the previous stage and show it"
+        name: "KStage: Add Window to Previous Stage"
+        text: "KStage: Add active window to the previous stage and show it"
         sequence: "Meta+Alt+G"
         onActivated: if (root.manager) root.manager.addActiveToPrevious()
     }
     ShortcutHandler {
-        name: "Stage Manager: Split Active Window"
-        text: "Stage Manager: Move active window into a stage of its own"
+        name: "KStage: Split Active Window"
+        text: "KStage: Move active window into a stage of its own"
         sequence: "Meta+Alt+U"
         onActivated: if (root.manager) root.manager.splitActive()
     }
     ShortcutHandler {
-        name: "Stage Manager: Toggle Strip"
-        text: "Stage Manager: Show/hide the stage strip"
+        name: "KStage: Toggle Strip"
+        text: "KStage: Show/hide the stage strip"
         sequence: "Meta+Alt+S"
         onActivated: {
             root.stripVisible = !root.stripVisible;
@@ -151,6 +156,10 @@ Item {
             geomRevision: root.geomRevision
             stripWidth: root.cfg.stripWidth
             stripEnabled: root.stripVisible
+            stripOnRight: root.cfg.stripOnRight
+            tileRotation: root.cfg.tileRotation
+            tileShadow: root.cfg.tileShadow
+            compactCountLabel: root.cfg.compactCountLabel
         }
     }
 }

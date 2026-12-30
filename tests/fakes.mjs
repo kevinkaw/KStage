@@ -36,6 +36,9 @@ export class FakeWindow {
         this.icon = opts.icon || "application-x-executable";
         this.normalWindow = opts.normalWindow !== false;
         this.desktopWindow = !!opts.desktopWindow;
+        // Left undefined unless the test opts in, so platform.activityIdOf
+        // reports "no activity info" and ctx stays output|desktop.
+        this.activities = opts.activities;
         this.specialWindow = !!opts.specialWindow;
         this.skipTaskbar = !!opts.skipTaskbar;
         this.managed = opts.managed !== false;
@@ -115,6 +118,7 @@ export class FakeWorkspace {
             { id: "d2", name: "Desktop 2" },
         ];
         this.currentDesktop = this.desktops[0];
+        this.currentActivity = null;
         this.windows = [];
         this.stackingOrder = [];
         this._active = null;
@@ -122,6 +126,7 @@ export class FakeWorkspace {
         this.windowRemoved = new Signal();
         this.windowActivated = new Signal();
         this.currentDesktopChanged = new Signal();
+        this.currentActivityChanged = new Signal();
         this.screensChanged = new Signal();
         this.raised = [];
         this.createdDesktops = [];

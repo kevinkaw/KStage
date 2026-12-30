@@ -27,6 +27,11 @@ QW.Window {
     property int geomRevision: 0
     property int stripWidth: 180
     property bool stripEnabled: true
+    // Side of the output the strip sits on, and the tilt/shadow/label style.
+    property bool stripOnRight: false
+    property int tileRotation: 0
+    property int tileShadow: 0
+    property bool compactCountLabel: false
 
     // Snapshots refreshed from the manager by refresh(). They are plain
     // properties rather than live bindings so QML doesn't complain about
@@ -41,9 +46,12 @@ QW.Window {
     readonly property int handleWidth: 2
     readonly property int duration: 260
 
-    readonly property bool overlapped: cover !== 0
+    // A fullscreen window on the shown stage hides the strip just like a window
+    // covering its column: it slides out to the 2px handle and peeks back on
+    // hover, so stages stay reachable.
+    readonly property bool overlapped: cover !== 0 || fullscreenBelow
     readonly property bool popupAbove: cover === 2
-    readonly property bool hasContent: stripEnabled && !fullscreenBelow && stages.length > 0
+    readonly property bool hasContent: stripEnabled && stages.length > 0
     readonly property real tileWidth: stripWidth - 2 * pad
     // Height of a collapsed tile (keep in sync with StageTile).
     readonly property real collapsedTileHeight: Math.round(tileWidth * aspect) + 12
@@ -80,7 +88,8 @@ QW.Window {
             cover = 0;
             return;
         }
-        cover = manager.stripCover(String(output.name), area.x, area.x + stripWidth);
+        const x0 = area.x + (stripOnRight ? area.width - stripWidth : 0);
+        cover = manager.stripCover(String(output.name), x0, x0 + stripWidth);
     }
 
     onRevisionChanged: refresh()
@@ -127,7 +136,7 @@ QW.Window {
             });
     }
 
-    x: area.x
+    x: area.x + (stripOnRight ? area.width - width : 0)
     y: area.y
     height: area.height
     width: dragging ? area.width : (reveal > 0.001 || !overlapped ? stripWidth : handleWidth)
@@ -166,25 +175,84 @@ QW.Window {
         }
     }
 
-    // --- dragging a strip stage onto the shown one --------------------------
+    // --- dragging a strip stage ---------------------------------------------
     property bool dragging: false
     property var dragStage: null
+    // The specific window picked from an expanded grouped tile, or null to
+    // drag the stage's front window.
+    property var dragWindow: null
     property point dragPos: Qt.point(0, 0)
-    readonly property bool dropActive: dragging && dragPos.x > stripWidth
 
-    function beginDrag(stage, pos) {
+    // Whether a point (window coordinates) lies over the strip column.
+    function inStripColumn(pos) {
+        return stripOnRight
+            ? pos.x >= area.width - stripWidth && pos.x <= area.width
+            : pos.x >= 0 && pos.x <= stripWidth
+    }
+
+    readonly property bool dropActive: dragging && !inStripColumn(dragPos)
+
+    // Index of the strip tile under a point, or -1.
+    function stageIndexAt(pos) {
+        if (!dragging)
+            return -1;
+        for (let i = 0; i < stageModel.count; i++) {
+            const item = stageList.itemAtIndex(i);
+            if (!item)
+                continue;
+            const local = rootItem.mapToItem(item, pos.x, pos.y);
+            if (local.x >= 0 && local.x <= item.width && local.y >= 0 && local.y <= item.height)
+                return i;
+        }
+        return -1;
+    }
+
+    readonly property int dragOverIndex: dragging ? stageIndexAt(dragPos) : -1
+    // Stage id under the pointer when it is another tile (not the dragged one).
+    readonly property int dropStageId: {
+        if (!dragging || dragOverIndex < 0)
+            return -1;
+        const s = stages[dragOverIndex];
+        if (!s || (dragStage && s.id === dragStage.id))
+            return -1;
+        return s.id;
+    }
+    // Over empty strip space while dragging a window out of a multi-window stack.
+    readonly property bool dropSeparate: dragging && inStripColumn(dragPos)
+        && dragOverIndex < 0 && dragStage && dragStage.windows
+        && dragStage.windows.length > 1
+
+    function beginDrag(stage, pos, win) {
         dragStage = stage;
+        dragWindow = win || null;
         dragPos = pos;
         dragging = true;
     }
 
     function endDrag(pos) {
         const stage = dragStage;
-        const drop = dragging && pos.x > stripWidth;
+        const win = dragWindow;
+        const wasDragging = dragging;
+        const overIndex = wasDragging ? stageIndexAt(pos) : -1;
+        const targetStage = overIndex >= 0 ? stages[overIndex] : null;
+        const onShownStage = wasDragging && !inStripColumn(pos);
+        const onStrip = wasDragging && inStripColumn(pos);
         dragging = false;
         dragStage = null;
-        if (drop && stage && manager)
-            manager.mergeIntoActive(stage.id);
+        dragWindow = null;
+        if (!wasDragging || !stage || !manager)
+            return;
+        if (onShownStage) {
+            // Add the selected window to the active stage.
+            manager.mergeIntoActive(stage.id, win);
+        } else if (targetStage && targetStage.id !== stage.id) {
+            // Drop on another strip tile: group into that stage.
+            manager.mergeIntoStage(stage.id, targetStage.id, win);
+        } else if (overIndex < 0 && onStrip) {
+            // Drop on empty strip space: separate the window into its own tile.
+            manager.separateWindow(stage.id, win);
+        }
+        // Dropping on its own tile cancels.
     }
 
     Item {
@@ -205,7 +273,9 @@ QW.Window {
             id: content
             width: strip.stripWidth
             height: parent.height
-            x: -(1 - strip.reveal) * (strip.stripWidth + 10)
+            x: strip.stripOnRight
+                ? (strip.width - strip.stripWidth) + (1 - strip.reveal) * (strip.stripWidth + 10)
+                : -(1 - strip.reveal) * (strip.stripWidth + 10)
             opacity: strip.reveal
 
             ListView {
@@ -224,6 +294,12 @@ QW.Window {
                     aspect: strip.aspect
                     current: strip.stageById[sid]
                     beingDragged: strip.dragging && strip.dragStage && strip.dragStage.id === sid
+                    dragActive: strip.dragging
+                    dropTarget: strip.dropStageId === sid
+                    tileRotation: strip.stripOnRight ? -strip.tileRotation : strip.tileRotation
+                    mirrorStack: strip.stripOnRight
+                    tileShadow: strip.tileShadow
+                    compactCountLabel: strip.compactCountLabel
                     onActivated: win => {
                         if (!strip.manager)
                             return;
@@ -234,7 +310,7 @@ QW.Window {
                         else
                             strip.manager.switchTo(sid);
                     }
-                    onDragStarted: pos => strip.beginDrag(stage, pos)
+                    onDragStarted: (pos, win) => strip.beginDrag(stage, pos, win)
                     onDragMoved: pos => strip.dragPos = pos
                     onDragFinished: pos => strip.endDrag(pos)
                 }
@@ -263,14 +339,36 @@ QW.Window {
                     NumberAnimation { properties: "x,y"; duration: strip.duration; easing.type: Easing.OutCubic }
                 }
             }
+
+            // Hint when dropping on empty strip space would separate a window.
+            Rectangle {
+                visible: strip.dropSeparate
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: strip.pad
+                width: sepLabel.implicitWidth + 20
+                height: sepLabel.implicitHeight + 10
+                radius: height / 2
+                color: Qt.alpha(Kirigami.Theme.highlightColor, 0.9)
+                z: 30
+
+                Text {
+                    id: sepLabel
+                    anchors.centerIn: parent
+                    text: "Release to separate"
+                    color: Kirigami.Theme.highlightedTextColor
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+            }
         }
 
         // Drop target over the shown stage while a thumbnail is dragged.
         Rectangle {
             visible: strip.dragging
-            x: strip.stripWidth + 24
+            x: strip.stripOnRight ? 24 : strip.stripWidth + 24
             y: 24
-            width: Math.max(0, rootItem.width - x - 24)
+            width: Math.max(0, rootItem.width - strip.stripWidth - 48)
             height: Math.max(0, rootItem.height - 48)
             radius: 18
             color: Qt.alpha(Kirigami.Theme.highlightColor, strip.dropActive ? 0.22 : 0.08)
@@ -288,20 +386,29 @@ QW.Window {
             }
         }
 
-        // The thumbnail following the pointer.
-        Item {
+        // The thumbnail following the pointer. Created fresh for each drag so
+        // the WindowThumbnail gets its client at construction time (assigning
+        // it later does not produce a texture).
+        Loader {
             id: ghost
-            visible: strip.dragging
+            active: strip.dragging
             width: strip.tileWidth
             height: Math.round(width * strip.aspect)
             x: strip.dragPos.x - width / 2
             y: strip.dragPos.y - height / 2
             scale: strip.dropActive ? 1.25 : 1
+            z: 40
             Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
-            WindowThumbnail {
-                anchors.fill: parent
-                client: strip.dragStage && strip.dragStage.windows.length ? strip.dragStage.windows[0] : null
+            sourceComponent: Item {
+                readonly property var ghostClient: strip.dragWindow
+                    ? strip.dragWindow
+                    : (strip.dragStage && strip.dragStage.windows.length ? strip.dragStage.windows[0] : null)
+
+                WindowThumbnail {
+                    anchors.fill: parent
+                    client: parent.ghostClient
+                }
             }
         }
     }

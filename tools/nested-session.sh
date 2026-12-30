@@ -36,13 +36,17 @@ virtual=0
 
 GROUP=${GROUP:-0}
 
-# Isolated KWin config for the script (module's config group is [Script-kwin-stage-manager]).
-XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kwin-stage-manager" --key StripWidth "$STRIP_WIDTH"
-XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kwin-stage-manager" --key HidingStrategy "$STRATEGY_ID"
-XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kwin-stage-manager" --key MaxVisibleStages 6
+# Isolated KWin config for the script (module's config group is [Script-kstage]).
+XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kstage" --key StripWidth "$STRIP_WIDTH"
+XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kstage" --key HidingStrategy "$STRATEGY_ID"
+XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kstage" --key MaxVisibleStages 6
+XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kstage" --key StripPosition "${STRIP_POSITION:-0}"
+XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kstage" --key TileRotation "${TILE_ROTATION:-25}"
+XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kstage" --key TileShadow "${TILE_SHADOW:-0}"
+XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kstage" --key WindowCountStyle "${WINDOW_COUNT_STYLE:-0}"
 # The standard probes open three KWrite windows and expect three separate
 # stages, so similar-app grouping is turned off unless GROUP=1 exercises it.
-XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kwin-stage-manager" --key GroupByClass "$([[ $GROUP == 1 ]] && echo true || echo false)"
+XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kstage" --key GroupByClass "$([[ $GROUP == 1 ]] && echo true || echo false)"
 
 probe_header() {
     cat <<'EOF'
@@ -50,9 +54,9 @@ function name(w) { return w.captionNormal || w.caption || ""; }
 function kwrites() {
     return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0);
 }
-function strip() { return workspace.windowList().find(w => name(w) === "KWin Stage Manager Strip"); }
+function strip() { return workspace.windowList().find(w => name(w) === "KStage Strip"); }
 function deskNames(w) { return w.desktops ? w.desktops.map(d => d.name).join("+") : "-"; }
-function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "KStage (hidden)"); }
 function stripWidthOk() {
     const s = strip();
     return !!s && Math.abs(s.frameGeometry.width - __WIDTH__) <= 1;
@@ -148,7 +152,7 @@ const ks = kwrites();
 const visible = ks.filter(w => !w.minimized && onNormal(w));
 for (const w of ks)
     print("PROBE after-switch | " + name(w) + " minimized=" + w.minimized + " on-normal=" + onNormal(w) + " desktops=" + deskNames(w));
-const hiddenDesk = workspace.desktops.find(d => d.name === "Stage Manager (hidden)");
+const hiddenDesk = workspace.desktops.find(d => d.name === "KStage (hidden)");
 print("PROBE after-switch visible=" + visible.length + " hidden-desktop=" + (hiddenDesk ? "present" : "absent"));
 const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
 const three = ks.find(w => name(w).indexOf("three.txt") >= 0);
@@ -166,7 +170,7 @@ fi
 # (Imperative KWin scripts have no Qt.rect, so we drive this via maximize.)
 OVERLAP=${OVERLAP:-0}
 if [[ $OVERLAP == 1 ]]; then
-    XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kwin-stage-manager" --key MaximizedPolicy 2
+    XDG_CONFIG_HOME="$work/config" kwriteconfig6 --file kwinrc --group "Script-kstage" --key MaximizedPolicy 2
     cat > "$work/probeD.js" <<'EOF'
 function name(w) { return w.captionNormal || w.caption || ""; }
 const w = workspace.windowList().find(w => w.normalWindow && name(w).indexOf("one.txt") >= 0);
@@ -175,7 +179,7 @@ else print("PROBE FAIL one.txt not found for overlap test");
 EOF
     cat > "$work/probeE.js" <<'EOF'
 function name(w) { return w.captionNormal || w.caption || ""; }
-function strip() { return workspace.windowList().find(w => name(w) === "KWin Stage Manager Strip"); }
+function strip() { return workspace.windowList().find(w => name(w) === "KStage Strip"); }
 const s = strip();
 const over = workspace.windowList().find(w => w.normalWindow && name(w).indexOf("one.txt") >= 0);
 if (over) print("PROBE overlap | one.txt geom=" + Math.round(over.frameGeometry.x) + "," + Math.round(over.frameGeometry.y) + "," +
@@ -189,7 +193,7 @@ if (w) { w.setMaximize(false, false); print("PROBE move | unmaximizing one.txt c
 EOF
     cat > "$work/probeF.js" <<'EOF'
 function name(w) { return w.captionNormal || w.caption || ""; }
-function strip() { return workspace.windowList().find(w => name(w) === "KWin Stage Manager Strip"); }
+function strip() { return workspace.windowList().find(w => name(w) === "KStage Strip"); }
 const s = strip();
 const width = s ? Math.round(s.frameGeometry.width) : -1;
 print("PROBE overlap | strip width after moving window clear=" + width);
@@ -215,7 +219,7 @@ function name(w) { return w.captionNormal || w.caption || ""; }
 function kwrites() {
     return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0);
 }
-function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "KStage (hidden)"); }
 const ks = kwrites();
 const vis = ks.filter(w => !w.minimized && onNormal(w));
 const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
@@ -234,7 +238,7 @@ function name(w) { return w.captionNormal || w.caption || ""; }
 function kwrites() {
     return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0);
 }
-function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "KStage (hidden)"); }
 const ks = kwrites();
 const vis = ks.filter(w => !w.minimized && onNormal(w));
 const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
@@ -255,7 +259,7 @@ function name(w) { return w.captionNormal || w.caption || ""; }
 function kwrites() {
     return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0);
 }
-function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "KStage (hidden)"); }
 const ks = kwrites();
 const vis = ks.filter(w => !w.minimized && onNormal(w));
 const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
@@ -271,7 +275,7 @@ function name(w) { return w.captionNormal || w.caption || ""; }
 function kwrites() {
     return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0);
 }
-function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "KStage (hidden)"); }
 const ks = kwrites();
 const vis = ks.filter(w => !w.minimized && onNormal(w));
 const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
@@ -287,7 +291,7 @@ function name(w) { return w.captionNormal || w.caption || ""; }
 function kwrites() {
     return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0);
 }
-function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "KStage (hidden)"); }
 const ks = kwrites();
 const vis = ks.filter(w => !w.minimized && onNormal(w));
 if (vis.length === 0) print("PROBE PASS minimize-sequential");
@@ -313,7 +317,7 @@ src = open(path).read()
 hook = '''    // Injected by tools/nested-session.sh MERGE=1: test hook to drive
     // drag-to-merge without a pointer.
     ShortcutHandler {
-        name: "Stage Manager Test: Merge Top Strip Stage"
+        name: "KStage Test: Merge Top Strip Stage"
         text: "Test hook: merge the top strip stage into the shown stage"
         sequence: "Meta+Alt+M"
         onActivated: {
@@ -334,7 +338,7 @@ PY
     cat > "$work/probeN.js" <<'EOF'
 function name(w) { return w.captionNormal || w.caption || ""; }
 function kwrites() { return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0); }
-function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "KStage (hidden)"); }
 function shown(w) { return !w.minimized && onNormal(w); }
 const ks = kwrites();
 const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
@@ -356,7 +360,7 @@ EOF
     cat > "$work/probeP.js" <<'EOF'
 function name(w) { return w.captionNormal || w.caption || ""; }
 function kwrites() { return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0); }
-function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "KStage (hidden)"); }
 function shown(w) { return !w.minimized && onNormal(w); }
 const ks = kwrites();
 const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
@@ -378,7 +382,7 @@ EOF
     cat > "$work/probeR.js" <<'EOF'
 function name(w) { return w.captionNormal || w.caption || ""; }
 function kwrites() { return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0); }
-function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "KStage (hidden)"); }
 function shown(w) { return !w.minimized && onNormal(w); }
 const ks = kwrites();
 const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
@@ -390,7 +394,7 @@ EOF
     cat > "$work/probeS.js" <<'EOF'
 function name(w) { return w.captionNormal || w.caption || ""; }
 function kwrites() { return workspace.windowList().filter(w => w.normalWindow && (w.resourceClass || "").indexOf("kwrite") >= 0); }
-function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "Stage Manager (hidden)"); }
+function onNormal(w) { return !w.desktops || w.desktops.every(d => d.name !== "KStage (hidden)"); }
 function shown(w) { return !w.minimized && onNormal(w); }
 const ks = kwrites();
 const one = ks.find(w => name(w).indexOf("one.txt") >= 0);
@@ -422,7 +426,7 @@ for p in $ALL_PROBES; do
     pid=\$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$work/probe\$p.js" probe\$p)
     echo "\$pid" > "$work/probe\$p.pid"
 done
-id=\$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadDeclarativeScript "$pkg_dir/contents/ui/main.qml" kwin-stage-manager)
+id=\$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadDeclarativeScript "$pkg_dir/contents/ui/main.qml" kstage)
 qdbus6 org.kde.KWin /Scripting/Script\$id org.kde.kwin.Script.run >/dev/null
 sleep 2
 if [[ $virtual == 1 ]]; then
@@ -431,7 +435,7 @@ if [[ $virtual == 1 ]]; then
         qdbus6 org.kde.KWin /Scripting/Script\$pid org.kde.kwin.Script.run >/dev/null
     }
     invoke_merge() {
-        qdbus6 org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut "Stage Manager Test: Merge Top Strip Stage" >/dev/null 2>&1 || echo "PROBE FAIL could not invoke merge shortcut"
+        qdbus6 org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut "KStage Test: Merge Top Strip Stage" >/dev/null 2>&1 || echo "PROBE FAIL could not invoke merge shortcut"
     }
     for p in $PROBES; do
         run_probe "\$p"
@@ -447,7 +451,7 @@ if [[ $virtual == 1 ]]; then
         run_probe R; sleep 1.5
         run_probe S; sleep 1.5
     fi
-    grep -i "stage manager" "$work/config/kglobalshortcutsrc" 2>/dev/null | sed 's/^/PROBE shortcut | /' || true
+    grep -i "kstage" "$work/config/kglobalshortcutsrc" 2>/dev/null | sed 's/^/PROBE shortcut | /' || true
     if [[ -n "${SHOT_FILE:-}" ]]; then
         spectacle -b -n -o "${SHOT_FILE:-}" >/dev/null 2>&1 || true
         sleep 1
@@ -471,7 +475,7 @@ env -i LANG=C.UTF-8 HOME="$HOME" PATH="$PATH" USER="$USER" \
 kwin_status=$?
 set -e
 [[ -n "${DUMP_LOG:-}" ]] && cp "$log" "$DUMP_LOG"
-grep -E 'PROBE|stage-manager|merge-test|main\.qml|Strip\.qml|StageTile\.qml|\.mjs|QQmlExpression|ReferenceError|TypeError|SyntaxError|ASSERT' "$log" || true
+grep -E 'PROBE|kstage|merge-test|main\.qml|Strip\.qml|StageTile\.qml|\.mjs|QQmlExpression|ReferenceError|TypeError|SyntaxError|ASSERT' "$log" || true
 
 if [[ $virtual == 1 ]]; then
     ok=1

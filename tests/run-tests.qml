@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Unit tests for the Stage Manager core, run with the Qt QML runtime:
+// Unit tests for the KStage core, run with the Qt QML runtime:
 //
 //   QT_QPA_PLATFORM=offscreen qml6 tests/run-tests.qml
 //
@@ -81,17 +81,24 @@ QtObject {
         eq(d.maxStages, 6, "default max stages");
         eq(d.strategy, "minimize", "default hiding strategy");
         eq(d.autoSwitch, true, "default autoSwitch");
-        eq(d.clearancePolicy, 0, "default clearance policy");
+        eq(d.clearancePolicy, 2, "default clearance policy leaves maximized windows alone");
         eq(d.keepClear, true, "default keepClear");
         eq(d.groupByClass, true, "default groupByClass");
         eq(d.floatFixedSize, true, "default floatFixedSize");
         eq(d.persistGroups, false, "default persistGroups");
         eq(d.stripVisible, true, "default stripVisible");
+        eq(d.stripOnRight, false, "strip on the left by default");
+        eq(d.tileRotation, 25, "apple-style tile rotation by default");
+        eq(d.tileShadow, 0, "no tile shadow by default");
+        eq(d.compactCountLabel, false, "full 'N windows' badge by default");
+        eq(d.newWindowPolicy, 1, "new windows join the current stage by default");
 
         const c = Core.normalizeConfig({
             StripWidth: "240", MaxVisibleStages: "3", HidingStrategy: "1", AutoSwitchOnFocus: "false",
             MaximizedPolicy: "2", KeepWindowsClear: "true", GroupByClass: 0,
             FloatFixedSizeWindows: "false", PersistGroups: true, ShowStripOnStart: "false",
+            StripPosition: "1", TileRotation: "40", TileShadow: "60", WindowCountStyle: "1",
+            NewWindowPolicy: "0",
         });
         eq(c.stripWidth, 240, "string int parsed");
         eq(c.maxStages, 3, "string maxStages parsed");
@@ -103,11 +110,21 @@ QtObject {
         eq(c.floatFixedSize, false, "string false floatFixedSize");
         eq(c.persistGroups, true, "bool persistGroups");
         eq(c.stripVisible, false, "string false stripVisible");
+        eq(c.stripOnRight, true, "strip position 1 is the right edge");
+        eq(c.tileRotation, 40, "tile rotation parsed");
+        eq(c.tileShadow, 60, "tile shadow parsed");
+        eq(c.compactCountLabel, true, "compact count label parsed");
+        eq(c.newWindowPolicy, 0, "new window policy parsed");
 
         eq(Core.normalizeConfig({ StripWidth: 10 }).stripWidth, 80, "strip width clamped at minimum");
         eq(Core.normalizeConfig({ MaxVisibleStages: 0 }).maxStages, 1, "max stages clamped at minimum");
         eq(Core.normalizeConfig({ MaximizedPolicy: 9 }).clearancePolicy, 2, "policy clamped at maximum");
         eq(Core.normalizeConfig({ StripWidth: "abc" }).stripWidth, 180, "invalid int falls back to default");
+        eq(Core.normalizeConfig({ TileRotation: 90 }).tileRotation, 60, "tile rotation clamped at maximum");
+        eq(Core.normalizeConfig({ TileRotation: -5 }).tileRotation, 0, "tile rotation clamped at minimum");
+        eq(Core.normalizeConfig({ TileShadow: 200 }).tileShadow, 100, "tile shadow clamped at maximum");
+        eq(Core.normalizeConfig({ TileShadow: -10 }).tileShadow, 0, "tile shadow clamped at minimum");
+        eq(Core.normalizeConfig({ NewWindowPolicy: 9 }).newWindowPolicy, 1, "unknown new window policy falls back to join current");
     }
 
     function t_classify() {
@@ -213,7 +230,7 @@ QtObject {
     }
 
     function t_new_window() {
-        const r = makeRig();
+        const r = makeRig({ NewWindowPolicy: 0 });
         const a = r.ws.open({ cls: "kate" });
         const b = r.ws.open({ cls: "firefox" });
         r.ws.setActive(b);
@@ -235,6 +252,51 @@ QtObject {
         const strip = r.sm.stripStages("DP-1");
         eq(strip.length, 3, "its stage is listed in the strip");
         check(strip.some(s => s.id === r.sm.stageOfWindow(m).id), "minimized stage in strip");
+        r.close();
+    }
+
+    function t_new_window_join_current() {
+        const r = makeRig();
+        const a = r.ws.open({ cls: "kate", caption: "a" });
+        const b = r.ws.open({ cls: "firefox", caption: "b" });
+        r.ws.setActive(b);
+        r.sm.start();
+        r.flush();
+        const sa = r.sm.stageOfWindow(a);
+        const sb = r.sm.stageOfWindow(b);
+        eq(r.sm.active.get(ctx1), sb.id, "firefox stage shown");
+        eq(r.sm.stages.size, 2, "two stages to start");
+
+        // Opening a file from a file manager launches another app; it should
+        // join the currently shown stage instead of taking over as a new one.
+        const g = r.ws.add({ cls: "gimp", caption: "pic.png — GIMP" });
+        r.flush();
+        eq(r.sm.stageOfWindow(g).id, sb.id, "new window joins the current stage");
+        eq(r.sm.stages.size, 2, "no new stage is created");
+        eq(r.sm.active.get(ctx1), sb.id, "current stage stays active");
+        check(!b.minimized && !g.minimized && a.minimized, "current stage stays visible, other stages stay hidden");
+        eq(r.ws.activeWindow, g, "new window focused");
+        eq(sb.members[0], r.sm.platform.id(g), "new window is front of the stage");
+        const aff = r.sm.exportAffinity();
+        eq(aff.gimp, aff.firefox, "new window's app joins the stage's group");
+
+        // A window that starts minimized still gets its own tile in the strip.
+        const m = r.ws.add({ cls: "krita", minimized: true });
+        r.flush();
+        check(r.sm.stageOfWindow(m).id !== sb.id, "minimized new window gets its own stage");
+        check(m.minimized, "minimized new window stays minimized");
+
+        // With no stage shown (desktop clicked), a new window opens on its own.
+        const desktop = r.ws.open({ desktopWindow: true, normalWindow: false });
+        r.ws.setActive(desktop);
+        r.flush();
+        check(!r.sm.active.has(ctx1), "desktop click stashes the stage");
+        const k = r.ws.add({ cls: "inkscape", caption: "drawing.svg — Inkscape" });
+        r.flush();
+        const sk = r.sm.stageOfWindow(k);
+        check(sk.id !== sb.id, "new window after stash gets its own stage");
+        eq(r.sm.active.get(ctx1), sk.id, "its stage is shown");
+        check(!k.minimized, "new window visible");
         r.close();
     }
 
@@ -460,7 +522,7 @@ QtObject {
         r6.close();
 
         // Quick-tiled window counts as edge-attached.
-        const r7 = makeRig({ StripWidth: 180 });
+        const r7 = makeRig({ StripWidth: 180, MaximizedPolicy: 0 });
         const t = r7.ws.open({ cls: "kate", tile: { x: 0 }, geometry: { x: 0, y: 0, width: 960, height: 1080 } });
         r7.ws.setActive(t);
         r7.sm.start();
@@ -476,6 +538,49 @@ QtObject {
         r8.flush();
         geomIs(w.frameGeometry, 200, 40, 800, 600, "already clear window untouched");
         r8.close();
+
+        // Right-edge strip: mirrored clearance.
+        const rr = makeRig({ StripWidth: 180, StripPosition: 1, MaximizedPolicy: 0 });
+        const rm = rr.ws.open({ cls: "kate", maximizeMode: 3, geometry: { x: 0, y: 0, width: 1920, height: 1080 } });
+        rr.ws.setActive(rm);
+        rr.sm.start();
+        rr.flush();
+        geomIs(rm.frameGeometry, 0, 0, 1740, 1080, "maximized window shrunk on the right strip side");
+        check(rr.sm.adjusted.has(rr.sm.platform.id(rm)), "right-shrunk window tracked");
+        rr.close();
+
+        const ro = makeRig({ StripWidth: 180, StripPosition: 1, MaximizedPolicy: 1 });
+        const rx = ro.ws.open({ cls: "kate", maximizeMode: 3, geometry: { x: 0, y: 0, width: 1920, height: 1080 } });
+        ro.ws.setActive(rx);
+        ro.sm.start();
+        ro.flush();
+        geomIs(rx.frameGeometry, -180, 0, 1920, 1080, "right offset policy shifts left keeping size");
+        ro.close();
+
+        const rn = makeRig({ StripWidth: 180, StripPosition: 1 });
+        const rw = rn.ws.open({ cls: "kate", geometry: { x: 1000, y: 20, width: 900, height: 500 } });
+        rn.ws.setActive(rw);
+        rn.sm.start();
+        rn.flush();
+        geomIs(rw.frameGeometry, 840, 20, 900, 500, "normal window shifted left clear of right strip");
+        rn.close();
+
+        const rw2 = makeRig({ StripWidth: 180, StripPosition: 1 });
+        const rww = rw2.ws.open({ cls: "kate", geometry: { x: 0, y: 20, width: 1920, height: 500 } });
+        rw2.ws.setActive(rww);
+        rw2.sm.start();
+        rw2.flush();
+        geomIs(rww.frameGeometry, 0, 20, 1740, 500, "wide normal window shrunk for right strip");
+        rw2.close();
+
+        const rc = makeRig({ StripWidth: 180, StripPosition: 1, KeepWindowsClear: false });
+        const rcw = rc.ws.open({ cls: "kate", geometry: { x: 1700, y: 0, width: 220, height: 1080 } });
+        rc.ws.setActive(rcw);
+        rc.sm.start();
+        rc.flush();
+        eq(rc.sm.stripCover("DP-1", 1740, 1920), 1, "window overlapping right strip column is cover");
+        eq(rc.sm.stripCover("DP-1", 0, 180), 0, "left column is clear with right strip");
+        rc.close();
     }
 
     function t_strip_cover() {
@@ -519,7 +624,7 @@ QtObject {
     }
 
     function t_floating_windows() {
-        const r = makeRig();
+        const r = makeRig({ NewWindowPolicy: 0 });
         const a = r.ws.open({ cls: "kate" });
         const b = r.ws.open({ cls: "firefox" });
         r.ws.setActive(a);
@@ -606,7 +711,7 @@ QtObject {
     }
 
     function t_desktops() {
-        const r = makeRig();
+        const r = makeRig({ NewWindowPolicy: 0 });
         const a = r.ws.open({ cls: "kate", desktop: r.ws.desktops[0] });
         const b = r.ws.open({ cls: "firefox", desktop: r.ws.desktops[1] });
         r.ws.setActive(b);
@@ -651,6 +756,46 @@ QtObject {
         check(!y.minimized, "window on other desktop is visible there");
         check(!x.minimized && r2.sm.active.get("DP-1|d1") === sx.id, "desktop 1 keeps its own active stage");
         r2.close();
+    }
+
+    function t_activities() {
+        const r = makeRig();
+        r.ws.currentActivity = "a1";
+        const a = r.ws.open({ cls: "kate", caption: "a", activities: ["a1"] });
+        const b = r.ws.open({ cls: "firefox", caption: "b", activities: ["a2"] });
+        const c = r.ws.open({ cls: "gimp", caption: "c", activities: ["a2"] });
+        const all = r.ws.open({ cls: "float", caption: "all", activities: [] });
+        r.ws.setActive(a);
+        r.sm.start();
+        r.flush();
+        const sa = r.sm.stageOfWindow(a);
+        const sb = r.sm.stageOfWindow(b);
+        const sc = r.sm.stageOfWindow(c);
+        check(!!sa && !!sb && !!sc, "windows on both activities adopted");
+        eq(sa.ctx, ctx1 + "|a1", "activity 1 stage has its own ctx");
+        eq(sb.ctx, ctx1 + "|a2", "activity 2 stage has its own ctx");
+        eq(sc.ctx, ctx1 + "|a2", "both activity 2 windows share that ctx");
+        eq(r.sm.stageOfWindow(all), null, "window on all activities is left alone");
+        eq(r.sm.active.get(ctx1 + "|a1"), sa.id, "activity 1 active stage shown");
+        eq(r.sm.active.get(ctx1 + "|a2"), sc.id, "activity 2 active stage set separately");
+        check(!a.minimized && !c.minimized && b.minimized, "each activity keeps its own visible stage");
+        eq(r.sm.stripStages("DP-1").length, 0, "activity 1 strip shows no other stage");
+
+        // Switch to activity 2: the strip must list activity 2's other stage.
+        r.ws.currentActivity = "a2";
+        r.ws.currentActivityChanged.emit();
+        r.flush();
+        const strip = r.sm.stripStages("DP-1");
+        eq(strip.length, 1, "activity 2 strip lists its other stage");
+        eq(strip[0].id, sb.id, "the tile is activity 2's hidden stage");
+        eq(strip[0].count, 1, "tile holds its window");
+
+        // Switching back shows activity 1's view.
+        r.ws.currentActivity = "a1";
+        r.ws.currentActivityChanged.emit();
+        r.flush();
+        eq(r.sm.stripStages("DP-1").length, 0, "activity 1 strip back to its own stages");
+        r.close();
     }
 
     function t_multi_output() {
@@ -701,7 +846,7 @@ QtObject {
     }
 
     function t_hidden_desktop_strategy() {
-        const r = makeRig({ HidingStrategy: 1 });
+        const r = makeRig({ HidingStrategy: 1, NewWindowPolicy: 0 });
         const a = r.ws.open({ cls: "kate" });
         const b = r.ws.open({ cls: "firefox" });
         r.ws.setActive(b);
@@ -798,7 +943,7 @@ QtObject {
         r.close();
     }
 
-    // --- minimizing a window sends it back to the Stage Manager strip -------
+    // --- minimizing a window sends it back to the KStage strip -------------
 
     function t_minimize_stage_to_strip() {
         const r = makeRig();
@@ -938,6 +1083,106 @@ QtObject {
         r.flush();
         eq(r.sm.active.get(ctx1), sb.id, "split-off stage picked");
         check(!b.minimized && a.minimized && c.minimized, "b restored, a and c hidden");
+        r.close();
+    }
+
+    // Sequentially minimized windows of the same application share one parked
+    // tile instead of each getting its own.
+    function t_minimize_same_app_group_in_strip() {
+        const r = makeRig();
+        const f1 = r.ws.open({ cls: "org.kde.dolphin", caption: "one" });
+        const f2 = r.ws.open({ cls: "org.kde.dolphin", caption: "two" });
+        const f3 = r.ws.open({ cls: "org.kde.dolphin", caption: "three" });
+        r.ws.setActive(f3);
+        r.sm.start();
+        r.flush();
+        const st = r.sm.stageOfWindow(f1);
+        eq(r.sm.stages.size, 1, "all three dolphins grouped into one stage");
+        eq(st.members.length, 3, "stage holds all three dolphins");
+
+        // Minimize them one by one: they should share a single parked tile.
+        f1.minimized = true;
+        r.flush();
+        const s1 = r.sm.stageOfWindow(f1);
+        check(!!s1.detached, "first minimized dolphin is parked");
+        eq(s1.members.length, 1, "first dolphin alone in its tile");
+        eq(r.sm.active.get(ctx1), r.sm.stageOfWindow(f2).id, "another dolphin stays shown");
+
+        f2.minimized = true;
+        r.flush();
+        const s2 = r.sm.stageOfWindow(f2);
+        check(!!s2.detached, "second minimized dolphin is parked");
+        eq(s2.id, s1.id, "second dolphin joins the first dolphin's tile");
+        eq(s2.members.length, 2, "tile holds both dolphins");
+
+        f3.minimized = true;
+        r.flush();
+        const s3 = r.sm.stageOfWindow(f3);
+        check(!!s3.detached, "third minimized dolphin is parked");
+        eq(s3.id, s1.id, "third dolphin joins the same tile");
+        eq(s3.members.length, 3, "tile holds all three dolphins");
+
+        // Exactly one tile in the strip, no stage shown.
+        const strip = r.sm.stripStages("DP-1");
+        eq(strip.length, 1, "only one tile in the strip");
+        eq(strip[0].id, s1.id, "the single tile is the dolphin group");
+        eq(strip[0].count, 3, "badge shows 3 windows");
+        check(!r.sm.active.has(ctx1), "no stage is shown");
+        check(f1.minimized && f2.minimized && f3.minimized, "all dolphins minimized");
+        r.close();
+    }
+
+    // A window dragged into another application's session and then minimized is
+    // parked in its own detached stage; restoring it should regroup it with its
+    // application's other windows instead of leaving it alone.
+    function t_minimize_restored_regroups_with_app() {
+        const r = makeRig();
+        const f1 = r.ws.open({ cls: "org.kde.dolphin", caption: "one" });
+        const f2 = r.ws.open({ cls: "org.kde.dolphin", caption: "two" });
+        const b = r.ws.open({ cls: "firefox", caption: "Firefox" });
+        r.ws.setActive(f2);
+        r.sm.start();
+        r.flush();
+        const sf = r.sm.stageOfWindow(f1);
+        const sb = r.sm.stageOfWindow(b);
+        eq(r.sm.stages.size, 2, "Dolphins grouped, Firefox separate");
+        eq(r.sm.stageOfWindow(f2).id, sf.id, "both Dolphins in one stage");
+
+        // Split the file manager out of its group, then switch to Firefox so
+        // the file manager can be dragged into that session.
+        check(r.sm.splitActive(), "splitActive splits the file manager out");
+        r.flush();
+        const s2 = r.sm.stageOfWindow(f2);
+        check(s2.id !== sf.id, "file manager now has its own stage");
+        eq(sf.members.length, 1, "Dolphin stage keeps the other window");
+        r.sm.switchTo(sb.id);
+        r.flush();
+        eq(r.sm.active.get(ctx1), sb.id, "Firefox stage is shown");
+
+        check(r.sm.mergeIntoActive(s2.id), "drag the file manager into the browser session");
+        r.flush();
+        eq(r.sm.stageOfWindow(f2).id, sb.id, "file manager joined the Firefox stage");
+        eq(sb.members.length, 2, "browser stage holds both windows");
+        check(!f2.minimized, "file manager visible");
+
+        // Minimizing the dragged file manager parks it in a detached stage.
+        f2.minimized = true;
+        r.flush();
+        const parked = r.sm.stageOfWindow(f2);
+        check(parked.id !== sb.id, "file manager split off from the browser stage");
+        check(!!parked.detached, "parked stage is detached");
+        eq(parked.members.length, 1, "file manager alone in its stage");
+        check(f2.minimized, "file manager minimized");
+
+        // Restoring it from the taskbar regroups it with the other Dolphin.
+        f2.minimized = false;
+        r.flush();
+        eq(r.sm.stageOfWindow(f2).id, sf.id, "restored file manager rejoins its app's stage");
+        eq(sf.members.length, 2, "Dolphin stage holds both windows again");
+        check(!f2.minimized && !f1.minimized, "both Dolphins visible");
+        eq(r.sm.active.get(ctx1), sf.id, "Dolphin stage is shown");
+        check(b.minimized, "Firefox hidden while the Dolphin group shows");
+        eq(r.sm.stages.size, 2, "parked stage removed, two stages remain");
         r.close();
     }
 
@@ -1123,7 +1368,7 @@ QtObject {
     }
 
     function t_merge_hand_minimized() {
-        const r = makeRig();
+        const r = makeRig({ NewWindowPolicy: 0 });
         const a = r.ws.open({ cls: "kate", caption: "a" });
         const b = r.ws.open({ cls: "firefox", caption: "b" });
         r.ws.setActive(b);
@@ -1187,6 +1432,142 @@ QtObject {
         check(!a.minimized && !b.minimized, "both windows visible");
         check(b.desktops[0] === r.ws.desktops[0], "b back on the normal desktop");
         eq(r.ws.activeWindow, b, "dragged window focused");
+        r.close();
+    }
+
+    // Dragging a grouped tile transfers only the front window, not the whole
+    // stack: the rest of the stack stays in its own stage.
+    function t_merge_drag_single_window() {
+        const r = makeRig();
+        const f1 = r.ws.open({ cls: "org.kde.dolphin", caption: "one" });
+        const f2 = r.ws.open({ cls: "org.kde.dolphin", caption: "two" });
+        const f3 = r.ws.open({ cls: "org.kde.dolphin", caption: "three" });
+        const b = r.ws.open({ cls: "firefox", caption: "Firefox" });
+        r.ws.setActive(f3);
+        r.sm.start();
+        r.flush();
+        const sf = r.sm.stageOfWindow(f1);
+        const sb = r.sm.stageOfWindow(b);
+        eq(r.sm.stages.size, 2, "three dolphins grouped, firefox separate");
+        eq(sf.members.length, 3, "dolphin stage holds all three");
+        eq(sf.members[0], r.sm.platform.id(f3), "front window is f3");
+
+        // Switch to firefox so the dolphin tile can be dragged into it.
+        r.sm.switchTo(sb.id);
+        r.flush();
+        eq(r.sm.active.get(ctx1), sb.id, "firefox stage is shown");
+
+        // Drag the f1 card of the grouped tile onto the firefox stage: only
+        // the selected window (f1) should transfer; the other two dolphins
+        // stay in their stage.
+        check(r.sm.mergeIntoActive(sf.id, f1), "mergeIntoActive with selected window succeeds");
+        r.flush();
+        eq(r.sm.stageOfWindow(f1).id, sb.id, "selected dolphin joined the firefox stage");
+        eq(sb.members.length, 2, "firefox stage holds firefox plus one dolphin");
+        eq(sb.members[0], r.sm.platform.id(f1), "dragged window is front of target");
+        check(!f1.minimized, "dragged dolphin visible");
+        eq(r.sm.stageOfWindow(f3).id, sf.id, "unselected dolphins stay in their stage");
+        eq(r.sm.stageOfWindow(f2).id, sf.id, "unselected dolphins stay in their stage");
+        eq(sf.members.length, 2, "dolphin stage keeps the remaining two windows");
+        const strip = r.sm.stripStages("DP-1");
+        eq(strip.length, 1, "only the remaining dolphin tile is in the strip");
+        eq(strip[0].id, sf.id, "strip tile is the dolphin stage");
+        eq(strip[0].count, 2, "badge shows two remaining windows");
+        r.close();
+    }
+
+    // A minimized (parked) tile can be dragged onto another stack tile to put
+    // its window back into that stack, without switching the shown stage.
+    function t_merge_parked_tile_into_group() {
+        const r = makeRig();
+        const f1 = r.ws.open({ cls: "org.kde.dolphin", caption: "one" });
+        const f2 = r.ws.open({ cls: "org.kde.dolphin", caption: "two" });
+        const f3 = r.ws.open({ cls: "org.kde.dolphin", caption: "three" });
+        const code = r.ws.open({ cls: "code", caption: "Code" });
+        r.ws.setActive(code);
+        r.sm.start();
+        r.flush();
+        const sf = r.sm.stageOfWindow(f1);
+        const sc = r.sm.stageOfWindow(code);
+        eq(sf.members.length, 3, "three dolphins grouped into one stack");
+        eq(r.sm.active.get(ctx1), sc.id, "code stage shown");
+
+        // Add one dolphin to the shown code stage, then minimize it: it parks
+        // in its own detached tile.
+        check(r.sm.mergeIntoActive(sf.id, f3), "dolphin added to the code stage");
+        r.flush();
+        eq(r.sm.stageOfWindow(f3).id, sc.id, "dolphin joined code stage");
+        f3.minimized = true;
+        r.flush();
+        const parked = r.sm.stageOfWindow(f3);
+        check(!!parked.detached, "minimized dolphin parked in a detached tile");
+        eq(parked.members.length, 1, "parked tile holds just the dolphin");
+        eq(r.sm.active.get(ctx1), sc.id, "code stage stays shown");
+
+        // Drag the parked tile back onto the remaining dolphin stack.
+        check(r.sm.mergeIntoStage(parked.id, sf.id), "parked tile merged into dolphin stack");
+        r.flush();
+        eq(r.sm.stageOfWindow(f3).id, sf.id, "dolphin rejoined the dolphin stack");
+        eq(sf.members.length, 3, "dolphin stack holds all three again");
+        eq(r.sm.active.get(ctx1), sc.id, "shown stage did not change");
+        eq(r.sm.stages.size, 2, "parked tile removed, two stages remain");
+        check(f3.minimized, "regrouped dolphin stays minimized until the stack is shown");
+        check(!r.sm.stages.has(parked.id), "old parked stage gone");
+        r.close();
+    }
+
+    // Dragging one card of a stack onto another strip tile moves only that
+    // selected window into the target tile's stage.
+    function t_merge_stage_selected_window() {
+        const r = makeRig();
+        const k1 = r.ws.open({ cls: "kate", caption: "k1" });
+        const k2 = r.ws.open({ cls: "kate", caption: "k2" });
+        const k3 = r.ws.open({ cls: "kate", caption: "k3" });
+        const ff = r.ws.open({ cls: "firefox", caption: "ff" });
+        const code = r.ws.open({ cls: "code", caption: "Code" });
+        r.ws.setActive(code);
+        r.sm.start();
+        r.flush();
+        const sk = r.sm.stageOfWindow(k1);
+        const sff = r.sm.stageOfWindow(ff);
+        const sc = r.sm.stageOfWindow(code);
+        eq(sk.members.length, 3, "three kates grouped in strip stack");
+
+        check(r.sm.mergeIntoStage(sk.id, sff.id, k2), "selected kate merged into firefox tile");
+        r.flush();
+        eq(r.sm.stageOfWindow(k2).id, sff.id, "selected kate joined firefox stage");
+        eq(sff.members.length, 2, "firefox stage holds firefox and one kate");
+        eq(sk.members.length, 2, "kate stack keeps its other windows");
+        eq(r.sm.active.get(ctx1), sc.id, "shown stage unchanged");
+        check(!r.sm.mergeIntoStage(sk.id, sk.id, k1), "cannot merge a stage into itself");
+        r.close();
+    }
+
+    // Dragging a card out of a stack onto empty strip space separates it into
+    // its own tile.
+    function t_separate_window_from_stack() {
+        const r = makeRig();
+        const k1 = r.ws.open({ cls: "kate", caption: "k1" });
+        const k2 = r.ws.open({ cls: "kate", caption: "k2" });
+        const k3 = r.ws.open({ cls: "kate", caption: "k3" });
+        const code = r.ws.open({ cls: "code", caption: "Code" });
+        r.ws.setActive(code);
+        r.sm.start();
+        r.flush();
+        const sk = r.sm.stageOfWindow(k1);
+        const sc = r.sm.stageOfWindow(code);
+        eq(sk.members.length, 3, "three kates grouped in strip stack");
+
+        check(r.sm.separateWindow(sk.id, k2), "separateWindow splits the selected kate out");
+        r.flush();
+        const ns = r.sm.stageOfWindow(k2);
+        check(ns.id !== sk.id, "separated kate has its own stage");
+        eq(ns.members.length, 1, "new stage holds just the separated kate");
+        eq(ns.ctx, ctx1, "separated stage lives in the same ctx");
+        eq(sk.members.length, 2, "old stack keeps the other two kates");
+        eq(r.sm.active.get(ctx1), sc.id, "shown stage unchanged");
+        eq(r.sm.stages.size, 3, "code stage plus two kate stages");
+        check(!r.sm.separateWindow(ns.id, k2), "cannot separate a single-window stage");
         r.close();
     }
 
@@ -1269,7 +1650,7 @@ QtObject {
     }
 
     function t_group_same_app_disabled() {
-        const r = makeRig({ GroupByClass: false });
+        const r = makeRig({ GroupByClass: false, NewWindowPolicy: 0 });
         const f1 = r.ws.open({ cls: "org.kde.dolphin", caption: "one" });
         const b = r.ws.open({ cls: "firefox" });
         r.ws.setActive(b);
@@ -1396,6 +1777,7 @@ QtObject {
             ["startup", t_startup],
             ["switch & shortcuts", t_switch_and_shortcuts],
             ["new window", t_new_window],
+            ["new window joins current stage", t_new_window_join_current],
             ["focus auto-switch & restore", t_focus_autoswitch_and_restore],
             ["auto-switch off", t_autoswitch_off],
             ["grouping", t_grouping],
@@ -1408,6 +1790,7 @@ QtObject {
             ["transients", t_transients],
             ["remove", t_remove],
             ["desktops", t_desktops],
+            ["activities", t_activities],
             ["multi output", t_multi_output],
             ["shutdown", t_shutdown],
             ["hidden desktop strategy", t_hidden_desktop_strategy],
@@ -1418,6 +1801,8 @@ QtObject {
             ["minimize then taskbar restore", t_minimize_then_taskbar_restore],
             ["minimize with auto-switch off", t_minimize_autoswitch_off],
             ["minimize splits a window off", t_minimize_window_splits],
+            ["minimize same-app windows share a parked tile", t_minimize_same_app_group_in_strip],
+            ["minimize restored regroups with app", t_minimize_restored_regroups_with_app],
             ["minimize the last stage", t_minimize_last_stage],
             ["minimize stages sequentially", t_minimize_sequential],
             ["minimize then shutdown", t_minimize_shutdown],
@@ -1426,6 +1811,10 @@ QtObject {
             ["merge shows dragged window", t_merge_shows_dragged],
             ["merge restores hand-minimized window", t_merge_hand_minimized],
             ["merge restores hand-minimized window (desktop strategy)", t_merge_hand_minimized_desktop],
+            ["merge drags single window from stack", t_merge_drag_single_window],
+            ["merge parked tile into group stack", t_merge_parked_tile_into_group],
+            ["merge moves selected window between tiles", t_merge_stage_selected_window],
+            ["separate window out of stack", t_separate_window_from_stack],
             ["group same app", t_group_same_app],
             ["group same app at startup", t_group_same_app_startup],
             ["group same app disabled", t_group_same_app_disabled],

@@ -3,17 +3,17 @@
     "KPlugin": {
         "Authors": [
             {
-                "Email": "stagemanager@localhost",
-                "Name": "Stage Manager contributors"
+                "Email": "kstage@localhost",
+                "Name": "KStage contributors"
             }
         ],
         "Category": "Window Management",
-        "Description": "macOS-style Stage Manager: one group of windows on screen, the other groups as live thumbnails on the left edge",
+        "Description": "KStage — a macOS-style Stage Manager: one group of windows on screen, the other groups as live thumbnails in an edge strip",
         "Icon": "window-duplicate",
-        "Id": "kwin-stage-manager",
+        "Id": "kstage",
         "License": "MIT",
-        "Name": "Stage Manager",
-        "Version": "1.2.0"
+        "Name": "KStage",
+        "Version": "1.3.0"
     },
     "X-KDE-ConfigModule": "kwin/effects/configs/kcm_kwin4_genericscripted",
     "X-Plasma-API": "declarativescript",

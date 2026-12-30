@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   KConfig schema for the script. KWin fills in the file and group:
-  entries are stored in kwinrc under [Script-kwin-stage-manager].
+  entries are stored in kwinrc under [Script-kstage].
 -->
 <kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -14,6 +14,30 @@
       <default>180</default>
       <min>80</min>
       <max>600</max>
+    </entry>
+    <entry name="StripPosition" type="Int">
+      <label>Which screen edge the strip sits on (0 = left, 1 = right)</label>
+      <default>0</default>
+    </entry>
+    <entry name="TileRotation" type="Int">
+      <label>Tilt of the strip tiles in degrees (0 = flat, 25 = Apple-style)</label>
+      <default>25</default>
+      <min>0</min>
+      <max>60</max>
+    </entry>
+    <entry name="TileShadow" type="Int">
+      <label>Dark matte/shadow behind the strip tiles in percent (0 = none)</label>
+      <default>0</default>
+      <min>0</min>
+      <max>100</max>
+    </entry>
+    <entry name="WindowCountStyle" type="Int">
+      <label>Window count badge label (0 = "3 windows", 1 = "3")</label>
+      <default>0</default>
+    </entry>
+    <entry name="NewWindowPolicy" type="Int">
+      <label>New windows (0 = open as a new stage, 1 = join the current stage)</label>
+      <default>1</default>
     </entry>
     <entry name="MaxVisibleStages" type="Int">
       <label>Maximum number of stages shown in the strip</label>
@@ -31,7 +55,7 @@
     </entry>
     <entry name="MaximizedPolicy" type="Int">
       <label>What to do with maximized or tiled windows under the strip (0 = shrink, 1 = offset, 2 = leave alone)</label>
-      <default>0</default>
+      <default>2</default>
     </entry>
     <entry name="KeepWindowsClear" type="Bool">
       <label>Move windows so they do not sit under the strip</label>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Stage Manager for KDE Plasma 6 / KWin 6 (Wayland) — core logic.
+// KStage — macOS-style Stage Manager for KDE Plasma 6 / KWin 6 (Wayland) — core logic.
 //
 // This module has no QML imports and never references KWin globals directly.
 // Everything KWin-specific goes through a `platform` adapter (see
@@ -10,14 +10,14 @@
 // Runs inside QML's V4 engine, so keep to ES2017: no class fields, no private
 // members, no top-level await.
 
-export const VERSION = "1.2.0";
+export const VERSION = "1.3.0";
 export const Strategy = Object.freeze({ Minimize: "minimize", HiddenDesktop: "desktop" });
 export const ClearancePolicy = Object.freeze({ Shrink: 0, Offset: 1, Off: 2 });
 
 // Internal QML windows created by scripts are reported as normal windows with
 // an empty resourceClass, so the title is the only reliable way to spot ours.
-export const STRIP_TITLE = "KWin Stage Manager Strip";
-export const HIDDEN_DESKTOP_NAME = "Stage Manager (hidden)";
+export const STRIP_TITLE = "KStage Strip";
+export const HIDDEN_DESKTOP_NAME = "KStage (hidden)";
 
 // KWin::MaximizeMode bit: MaximizeHorizontal. Together with MaximizeVertical it
 // forms MaximizeFull (3), which is what `maximizeMode` reads.
@@ -29,12 +29,25 @@ export function defaultConfig() {
         maxStages: 6,
         strategy: Strategy.Minimize,
         autoSwitch: true,
-        clearancePolicy: ClearancePolicy.Shrink,
+        // Default: maximized/tiled windows take the full screen and overlap
+        // the strip, which then slides away and peeks back on hover.
+        clearancePolicy: ClearancePolicy.Off,
         keepClear: true,
         groupByClass: true,
         floatFixedSize: true,
         persistGroups: false,
         stripVisible: true,
+        stripOnRight: false,
+        // Apple-style tilt of the strip tiles in degrees (0 = flat).
+        tileRotation: 25,
+        // Dark matte/shadow strength behind the tiles (0 = none, 100 = solid).
+        tileShadow: 0,
+        // Window count badge: false = "3 windows", true = "3".
+        compactCountLabel: false,
+        // New windows: 0 = open as a stage of their own (take over the screen),
+        // 1 = join the currently shown stage (e.g. opening a file from a file
+        // manager keeps it in the current stack).
+        newWindowPolicy: 1,
     };
 }
 
@@ -63,6 +76,11 @@ export function normalizeConfig(raw) {
         floatFixedSize: toBool(raw.FloatFixedSizeWindows, d.floatFixedSize),
         persistGroups: toBool(raw.PersistGroups, d.persistGroups),
         stripVisible: toBool(raw.ShowStripOnStart, d.stripVisible),
+        stripOnRight: toInt(raw.StripPosition, 0) === 1,
+        tileRotation: Math.min(60, Math.max(0, toInt(raw.TileRotation, d.tileRotation))),
+        tileShadow: Math.min(100, Math.max(0, toInt(raw.TileShadow, d.tileShadow))),
+        compactCountLabel: toInt(raw.WindowCountStyle, 0) === 1,
+        newWindowPolicy: toInt(raw.NewWindowPolicy, d.newWindowPolicy) === 0 ? 0 : 1,
     };
 }
 
@@ -347,6 +365,7 @@ export class StageManager {
         const list = [
             [w.outputChanged, reconcile],
             [w.desktopsChanged, reconcile],
+            [w.activitiesChanged, reconcile],
             [w.skipTaskbarChanged, reconcile],
             // Deliberately no clearance after interactiveMoveResizeFinished: if
             // you park a window over the strip yourself, the strip slides away.
@@ -374,8 +393,9 @@ export class StageManager {
     }
 
     // Place a managed window in a stage: the stage its app class was grouped
-    // into, or a fresh stage of its own.
-    adopt(w) {
+    // into, the currently shown stage when the new-window policy asks for it,
+    // or a fresh stage of its own.
+    adopt(w, joinCurrent) {
         const id = this.platform.id(w);
         if (!this.windows.has(id)) return null; // not tracked (floating)
         if (this.windowStage.has(id)) return this.stages.get(this.windowStage.get(id));
@@ -389,9 +409,18 @@ export class StageManager {
             // stage that already holds a Dolphin window.
             if (!st) st = this.findStageByClass(ctx, w.resourceClass, id);
         }
+        let joinedCurrent = false;
+        if (!st && joinCurrent) {
+            const active = this.stages.get(this.active.get(ctx));
+            if (active && active.ctx === ctx) {
+                st = active;
+                joinedCurrent = true;
+            }
+        }
         if (!st) st = this.newStage(ctx);
         st.members.unshift(id);
         this.windowStage.set(id, st.id);
+        if (joinedCurrent) this.unifyAffinity(st);
         return st;
     }
 
@@ -447,12 +476,38 @@ export class StageManager {
         return best;
     }
 
+    // Most recently used parked ("detached") stage of this ctx that already
+    // holds a window of the same application. Used so that sequentially
+    // minimized same-app windows share one parked tile instead of each getting
+    // its own. New windows still never join a parked stage (see findStageByClass
+    // and adopt): this only affects windows the user minimizes by hand.
+    findDetachedStageByClass(ctx, cls, exceptId) {
+        if (!cls) return null;
+        let best = null;
+        for (const [, st] of this.stages) {
+            if (st.ctx !== ctx || !st.detached) continue;
+            const hit = st.members.some(m => {
+                if (m === exceptId) return false;
+                const mw = this.windows.get(m);
+                return mw && mw.resourceClass === cls;
+            });
+            if (hit && (!best || st.lastUsed > best.lastUsed)) best = st;
+        }
+        return best;
+    }
+
     // ----- queries ---------------------------------------------------------
     ctxOf(w) {
         const out = this.platform.outputName(w);
         const desk = this.platform.desktopIdOf(w);
         if (!out || desk === null || desk === undefined) return null;
-        return out + "|" + desk;
+        // Activity (KDE "workstation") is part of the context when KWin reports
+        // one, so stages and the strip are per activity as well as per desktop.
+        const cur = this.platform.currentActivityId();
+        if (!cur) return out + "|" + desk;
+        const act = this.platform.activityIdOf(w);
+        if (act === null) return null; // on all activities: leave alone
+        return out + "|" + desk + "|" + (act || cur);
     }
 
     // Like ctxOf, but sees through our own hiding (a window parked on the
@@ -463,14 +518,20 @@ export class StageManager {
         const sid = this.windowStage.get(id);
         if (sid !== undefined && (w.move || w.resize)) return this.stages.get(sid).ctx;
         const orig = this.hider.originalDesktopId(w);
+        const cur = this.platform.currentActivityId();
         if (orig === undefined) return this.ctxOf(w);
         const out = this.platform.outputName(w);
         if (!out || orig === null) return null;
-        return out + "|" + orig;
+        if (!cur) return out + "|" + orig;
+        const act = this.platform.activityIdOf(w);
+        if (act === null) return null;
+        return out + "|" + orig + "|" + (act || cur);
     }
 
     currentCtx(outputName) {
-        return outputName + "|" + this.platform.currentDesktopId(outputName);
+        const base = outputName + "|" + this.platform.currentDesktopId(outputName);
+        const cur = this.platform.currentActivityId();
+        return cur ? base + "|" + cur : base;
     }
 
     stageOfWindow(w) {
@@ -722,9 +783,21 @@ export class StageManager {
         return true;
     }
 
-    // Drag a strip thumbnail onto the current stage: every window of `srcId`
-    // joins the active stage of the same ctx.
-    mergeIntoActive(srcId) {
+    // Window id to act on within a stage: the given window if it belongs to the
+    // stage, otherwise the stage's front (most recent) window.
+    memberIdFor(st, win) {
+        let id = st.members[0];
+        if (win) {
+            const root = this.managedRoot(win) || win;
+            const wid = this.platform.id(root);
+            if (st.members.indexOf(wid) >= 0) id = wid;
+        }
+        return id;
+    }
+
+    // Drag a strip thumbnail onto the current stage: the selected window of
+    // `srcId` joins the active stage of the same ctx.
+    mergeIntoActive(srcId, win) {
         const src = this.stages.get(srcId);
         if (!src) return false;
         const dst = this.stages.get(this.active.get(src.ctx));
@@ -734,14 +807,49 @@ export class StageManager {
             this.switchTo(src.id);
             return true;
         }
-        // The window on top of the dragged thumbnail (members[0]) is the one
-        // the user dropped: focus it so it is raised to the front of the
-        // shown stage and visibly arrives, instead of staying behind the
-        // window that had focus. All other windows of the stage are shown too.
-        const front = src.members.map(id => this.windows.get(id)).find(Boolean) || null;
-        for (const id of src.members.slice().reverse()) this.moveWindow(id, src, dst);
-        this.platform.log("stage " + src.id + " merged into stage " + dst.id);
+        // Drag transfers only the selected window (the card under the pointer
+        // in an expanded grouped tile), defaulting to the front window of the
+        // dragged stack. The rest of the stack stays where it was, so dragging
+        // a grouped tile moves a single window into the shown stage instead of
+        // importing the entire stack.
+        const frontId = this.memberIdFor(src, win);
+        const front = this.windows.get(frontId) || null;
+        this.moveWindow(frontId, src, dst);
+        this.platform.log("window moved from stage " + src.id + " to stage " + dst.id);
         this.switchTo(dst.id, { focus: front });
+        return true;
+    }
+
+    // Drag a strip thumbnail onto another strip tile: the selected window of
+    // `srcId` joins `dstId`. Unlike mergeIntoActive this does not switch stages,
+    // so tiles can be grouped with each other while everything stays in the
+    // strip (e.g. dragging a parked minimized tile back into its app's stack).
+    mergeIntoStage(srcId, dstId, win) {
+        const src = this.stages.get(srcId);
+        const dst = this.stages.get(dstId);
+        if (!src || !dst || src === dst || src.ctx !== dst.ctx) return false;
+        const id = this.memberIdFor(src, win);
+        this.moveWindow(id, src, dst);
+        dst.lastUsed = ++this.clock;
+        this.platform.log("window moved from stage " + src.id + " to stage " + dst.id);
+        this.emit("merge");
+        return true;
+    }
+
+    // Drag a card out of a group onto empty strip space: the selected window
+    // leaves its stage and gets a stage of its own in the strip.
+    separateWindow(srcId, win) {
+        const src = this.stages.get(srcId);
+        if (!src || src.members.length < 2) return false;
+        const id = this.memberIdFor(src, win);
+        this.removeMember(src, id);
+        const ns = this.newStage(src.ctx);
+        ns.members.push(id);
+        ns.detached = src.detached; // a parked tile stays parked when split
+        this.windowStage.set(id, ns.id);
+        ns.lastUsed = ++this.clock;
+        this.platform.log("window split into stage " + ns.id);
+        this.emit("merge");
         return true;
     }
 
@@ -841,7 +949,8 @@ export class StageManager {
         this.trackAbove(w);
         this.track(w);
         if (classify(w, this.platform) !== "manage") return;
-        const st = this.adopt(w);
+        const joinCurrent = this.config.newWindowPolicy === 1 && !w.minimized;
+        const st = this.adopt(w, joinCurrent);
         if (!st) return;
         if (st.members.length > 1) this.platform.log("new window joined stage " + st.id);
         if (w.minimized) {
@@ -927,8 +1036,27 @@ export class StageManager {
                 this.hider.forget(w);
             const r = this.managedRoot(w);
             const rst = r ? this.stageOfWindow(r) : null;
-            if (rst && this.active.get(rst.ctx) !== rst.id)
+            if (rst && this.active.get(rst.ctx) !== rst.id) {
+                // A window the user minimized from a multi-window stage was
+                // parked in its own detached stage so the rest of the stage
+                // could stay on screen. Detached stages are excluded from
+                // class grouping while parked, but when the window itself is
+                // restored it should rejoin its application's group instead of
+                // being left alone in its own stage.
+                if (rst.detached && this.config.groupByClass && r.resourceClass) {
+                    const id = this.platform.id(r);
+                    const group = this.findStageByClass(rst.ctx, r.resourceClass, id);
+                    if (group) {
+                        this.moveWindow(id, rst, group);
+                        this.platform.log(
+                            "minimized window regrouped with stage " + group.id
+                        );
+                        this.switchTo(group.id, { focus: w });
+                        return;
+                    }
+                }
                 this.onWindowActivated(w);
+            }
             return;
         }
         // The user minimized a window. One we already hid ourselves is not a
@@ -938,7 +1066,7 @@ export class StageManager {
         this.minimizeToStrip(w, st);
     }
 
-    // A window the user minimized goes back to the Stage Manager: it leaves the
+    // A window the user minimized goes back to KStage: it leaves the
     // desktop and shows up as a thumbnail in the strip. If other windows of the
     // shown stage remain, the minimized window splits off into a stage of its
     // own and the rest stays on screen. If it was the last thing visible on the
@@ -947,15 +1075,37 @@ export class StageManager {
     minimizeToStrip(w, st) {
         const id = this.platform.id(w);
         const ctx = st.ctx;
+        const cls = w.resourceClass;
+        const wasActive = this.platform.activeWindow() === w;
         const others = st.members.filter(m => {
             if (m === id) return false;
             const o = this.windows.get(m);
             return o && !o.minimized;
         });
+        // Sequentially minimized windows of the same application should share a
+        // single parked tile instead of each getting its own. If a hand-parked
+        // (detached) stage of this application already exists in this context,
+        // the minimized window joins it. This applies whether or not this was
+        // the last visible window of its stage. New windows opened later still
+        // never join a parked stage (see findStageByClass / adopt).
+        const parked = cls ? this.findDetachedStageByClass(ctx, cls, id) : null;
+        if (parked) {
+            this.removeMember(st, id);
+            parked.members.unshift(id);
+            this.windowStage.set(id, parked.id);
+            parked.lastUsed = ++this.clock;
+            if (!st.members.length) this.deleteStage(st);
+            this.platform.log("minimized window joined parked stage " + parked.id);
+            if (wasActive) {
+                const focus = others.map(m => this.windows.get(m)).find(o => o && !o.minimized);
+                if (focus) this.platform.activate(focus);
+            }
+            this.emit("minimized");
+            return;
+        }
         if (others.length) {
             // Split the minimized window off into a stage of its own and keep
             // the rest of the shown stage where it is.
-            const wasActive = this.platform.activeWindow() === w;
             this.removeMember(st, id);
             const ns = this.newStage(ctx);
             ns.members.push(id);
@@ -1127,12 +1277,31 @@ export class StageManager {
         if (!this.config.stripVisible || !this.config.keepClear) return null;
         if (w.fullScreen || w.minimized || this.hider.isHidden(w)) return null;
         const g = w.frameGeometry;
-        const left = area.x + this.config.stripWidth;
-        if (g.x >= left - 0.5) return null;
-        const right = area.x + area.width;
+        const areaRight = area.x + area.width;
         // Quick-tiled windows (`tile` is set in KWin 6) count as edge-attached,
         // like maximized ones.
         const edgeAttached = (w.maximizeMode & MAXIMIZE_HORIZONTAL) !== 0 || !!w.tile;
+        if (this.config.stripOnRight) {
+            const boundary = areaRight - this.config.stripWidth;
+            if (g.x + g.width <= boundary + 0.5) return null;
+            if (edgeAttached) {
+                if (this.config.clearancePolicy === ClearancePolicy.Off) return null;
+                if (this.config.clearancePolicy === ClearancePolicy.Offset) {
+                    return { x: boundary - g.width, y: g.y, width: g.width, height: g.height, maximized: true };
+                }
+                return { x: g.x, y: g.y, width: Math.max(1, boundary - g.x), height: g.height, maximized: true };
+            }
+            if (!w.moveable) return null;
+            let width = g.width;
+            let x = boundary - width;
+            if (x < area.x && w.resizeable) {
+                width = Math.max(1, boundary - area.x);
+                x = area.x;
+            }
+            return { x: x, y: g.y, width: width, height: g.height, maximized: false };
+        }
+        const left = area.x + this.config.stripWidth;
+        if (g.x >= left - 0.5) return null;
         if (edgeAttached) {
             if (this.config.clearancePolicy === ClearancePolicy.Off) return null;
             if (this.config.clearancePolicy === ClearancePolicy.Offset) {
@@ -1142,7 +1311,7 @@ export class StageManager {
         }
         if (!w.moveable) return null;
         let width = g.width;
-        if (left + width > right && w.resizeable) width = Math.max(1, right - left);
+        if (left + width > areaRight && w.resizeable) width = Math.max(1, areaRight - left);
         return { x: left, y: g.y, width: width, height: g.height, maximized: false };
     }
 
@@ -1222,6 +1391,20 @@ export function createKWinPlatform(env) {
         currentDesktopId() {
             return ws.currentDesktop ? String(ws.currentDesktop.id) : "";
         },
+        // KWin exposes the current activity ID as a string; older/fake
+        // workspaces may not have activities at all.
+        currentActivityId() {
+            const a = ws.currentActivity;
+            return a !== undefined && a !== null ? String(a) : "";
+        },
+        // null = on all activities (left alone like windows on all desktops);
+        // "" = workspace does not report activities (tests / old KWin).
+        activityIdOf(w) {
+            if (w.activities === undefined) return "";
+            const a = toArray(w.activities);
+            if (a.length !== 1) return null;
+            return String(a[0]);
+        },
         transientsOf(w) {
             return p.windows().filter(t => t !== w && t.transient && rootOf(t) === w);
         },
@@ -1261,7 +1444,7 @@ export function createKWinPlatform(env) {
             env.defer(fn);
         },
         log(msg) {
-            env.log("[stage-manager] " + msg);
+            env.log("[kstage] " + msg);
         },
     };
     return p;
@@ -1291,6 +1474,7 @@ export function attachToWorkspace(sm, ws) {
             lastDesktop = ws.currentDesktop;
             sm.onCurrentDesktopChanged();
         }],
+        [ws.currentActivityChanged, () => sm.onCurrentDesktopChanged()],
         [ws.screensChanged, () => sm.onScreensChanged()],
     ];
     for (const [sig, fn] of handlers) connectSignal(sig, fn);

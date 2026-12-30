@@ -1,14 +1,14 @@
 #!/bin/bash
-# Disable and uninstall the Stage Manager KWin script.
+# Disable and uninstall the KStage KWin script.
 #
 #   scripts/uninstall.sh           disable, unload and remove the package
 #   scripts/uninstall.sh --purge   also remove saved group memory
-#                                  (~/.config/kwin-stage-managerrc)
+#                                  (~/.config/kstagerc)
 #
 # Disabling restores every window the script hid.
 set -euo pipefail
 
-id=kwin-stage-manager
+id=kstage
 purge=0
 for arg in "$@"; do
     case "$arg" in
@@ -34,6 +34,6 @@ else
 fi
 
 if [[ $purge == 1 ]]; then
-    rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/kwin-stage-managerrc"
+    rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/kstagerc"
     echo "Removed saved group memory."
 fi
