@@ -67,7 +67,8 @@ and window grouping.
 
 See [documentation/technical.md](documentation/technical.md) for the full
 configuration reference, keyboard shortcuts, mouse controls, architecture,
-testing instructions and known limitations.
+testing instructions and known limitations. Release history is in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Credits
 

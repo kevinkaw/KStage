@@ -10,7 +10,7 @@
 // Runs inside QML's V4 engine, so keep to ES2017: no class fields, no private
 // members, no top-level await.
 
-export const VERSION = "1.3.1";
+export const VERSION = "1.4.0";
 export const Strategy = Object.freeze({ Minimize: "minimize", HiddenDesktop: "desktop" });
 export const ClearancePolicy = Object.freeze({ Shrink: 0, Offset: 1, Off: 2 });
 export const StageLayout = Object.freeze({ Keep: 0, Cascade: 1, Tile: 2 });
