@@ -77,7 +77,7 @@ export function defaultConfig() {
         newWindowPolicy: 1,
         // How a stage's free windows are arranged when it is first shown or
         // changes membership: 0 = keep their positions, 1 = cascade, 2 = tile.
-        stageLayout: StageLayout.Keep,
+        stageLayout: StageLayout.Cascade,
     };
 }
 

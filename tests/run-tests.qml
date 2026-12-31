@@ -52,6 +52,9 @@ QtObject {
     }
 
     function makeRig(rawConfig, persisted, tilingState) {
+        // Existing unit tests explicitly assume Keep unless they opt into
+        // another layout; defaultConfig() and the settings default are Cascade.
+        rawConfig = Object.assign({ StageLayout: 0 }, rawConfig || {});
         const ws = new F.FakeWorkspace();
         const env = F.makeEnv(ws);
         const platform = Core.createKWinPlatform(env);
@@ -95,7 +98,7 @@ QtObject {
         eq(d.tileShadow, 0, "no tile shadow by default");
         eq(d.compactCountLabel, false, "full 'N windows' badge by default");
         eq(d.newWindowPolicy, 1, "new windows join the current stage by default");
-        eq(d.stageLayout, 0, "stage layout keeps window positions by default");
+        eq(d.stageLayout, 1, "stage layout cascades by default");
 
         const c = Core.normalizeConfig({
             StripWidth: "240", MaxVisibleStages: "3", HidingStrategy: "1", AutoSwitchOnFocus: "false",
@@ -136,7 +139,7 @@ QtObject {
         eq(Core.normalizeConfig({ NewWindowPolicy: 9 }).newWindowPolicy, 1, "unknown new window policy falls back to join current");
         eq(Core.normalizeConfig({ StageLayout: 9 }).stageLayout, 2, "stage layout clamped at maximum");
         eq(Core.normalizeConfig({ StageLayout: -5 }).stageLayout, 0, "stage layout clamped at minimum");
-        eq(Core.normalizeConfig({ StageLayout: "abc" }).stageLayout, 0, "invalid stage layout falls back to keep");
+        eq(Core.normalizeConfig({ StageLayout: "abc" }).stageLayout, 1, "invalid stage layout falls back to cascade");
     }
 
     function t_stage_layout_cascade() {

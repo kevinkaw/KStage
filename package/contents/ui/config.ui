@@ -148,6 +148,7 @@
    </item>
    <item row="15" column="1">
     <widget class="QComboBox" name="kcfg_StageLayout">
+     <property name="currentIndex"><number>1</number></property>
      <item><property name="text"><string>Keep window positions</string></property></item>
      <item><property name="text"><string>Cascade</string></property></item>
     </widget>

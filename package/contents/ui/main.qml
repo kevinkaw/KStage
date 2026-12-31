@@ -45,7 +45,7 @@ Item {
         TileShadow: KWin.readConfig("TileShadow", 0),
         WindowCountStyle: KWin.readConfig("WindowCountStyle", 0),
         NewWindowPolicy: KWin.readConfig("NewWindowPolicy", 1),
-        StageLayout: KWin.readConfig("StageLayout", 0),
+        StageLayout: KWin.readConfig("StageLayout", 1),
     })
 
     // Cross-session memory of grouped app classes. KWin scripts can read their

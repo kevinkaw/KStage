@@ -47,7 +47,7 @@
     </entry>
     <entry name="StageLayout" type="Int">
       <label>Arrange windows in the shown stage when it changes (0 = keep positions, 1 = cascade; tiled layouts are picked from the strip panel)</label>
-      <default>0</default>
+      <default>1</default>
     </entry>
     <entry name="MaxVisibleStages" type="Int">
       <label>Maximum number of stages shown in the strip</label>
