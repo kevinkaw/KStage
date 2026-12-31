@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="kstage-icon.svg" alt="KStage logo" width="180">
+</p>
+
 # KStage
 
 A macOS-style Stage Manager for KDE Plasma 6 / KWin 6 on Wayland.
@@ -236,3 +240,7 @@ Inspired by and built with reference to
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Disclaimer
+
+The KStage codebase was developed with the assistance of **DeepSeek V4.1 Flash 1214** using **OpenCode**. The KStage logo was created with **Claude Opus 5.6**.
