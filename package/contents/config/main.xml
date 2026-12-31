@@ -15,6 +15,12 @@
       <min>80</min>
       <max>600</max>
     </entry>
+    <entry name="StageStripGap" type="Int">
+      <label>Gap between tiled windows and the strip in logical pixels</label>
+      <default>0</default>
+      <min>0</min>
+      <max>100</max>
+    </entry>
     <entry name="StripPosition" type="Int">
       <label>Which screen edge the strip sits on (0 = left, 1 = right)</label>
       <default>0</default>
@@ -39,6 +45,10 @@
       <label>New windows (0 = open as a new stage, 1 = join the current stage)</label>
       <default>1</default>
     </entry>
+    <entry name="StageLayout" type="Int">
+      <label>Arrange windows in the shown stage when it changes (0 = keep positions, 1 = cascade; tiled layouts are picked from the strip panel)</label>
+      <default>0</default>
+    </entry>
     <entry name="MaxVisibleStages" type="Int">
       <label>Maximum number of stages shown in the strip</label>
       <default>6</default>
@@ -58,7 +68,15 @@
       <default>2</default>
     </entry>
     <entry name="KeepWindowsClear" type="Bool">
-      <label>Move windows so they do not sit under the strip</label>
+      <label>Keep windows clear of the strip (new windows open beside the strip, tiled layouts leave the configured gap to the strip, other existing windows keep a narrow 15 px edge margin)</label>
+      <default>true</default>
+    </entry>
+    <entry name="TileAutoAdjust" type="Bool">
+      <label>Auto-adjust neighbouring tiled windows when resizing a tiled edge or dragging the gap between tiles</label>
+      <default>true</default>
+    </entry>
+    <entry name="CenterNewWindows" type="Bool">
+      <label>Centre newly opened windows in the stage area beside the strip (even when the strip is hidden)</label>
       <default>true</default>
     </entry>
     <entry name="GroupByClass" type="Bool">

@@ -67,8 +67,9 @@ export class FakeWindow {
         this._frameGeometry = opts.geometry || { x: 400, y: 100, width: 800, height: 600 };
         this.minimizeHistory = [];
         this.maximizeHistory = [];
-        for (const s of ["outputChanged", "desktopsChanged", "skipTaskbarChanged", "interactiveMoveResizeFinished",
-            "minimizedChanged", "maximizedChanged", "fullScreenChanged", "frameGeometryChanged"])
+        for (const s of ["outputChanged", "desktopsChanged", "skipTaskbarChanged", "interactiveMoveResizeStarted",
+            "interactiveMoveResizeFinished", "interactiveMoveResizeStepped", "minimizedChanged", "maximizedChanged",
+            "fullScreenChanged", "frameGeometryChanged"])
             this[s] = new Signal();
     }
 
@@ -198,8 +199,9 @@ export function makeEnv(ws) {
         rect: (x, y, width, height) => ({ x: x, y: y, width: width, height: height }),
         defer: fn => queue.push(fn),
         log: () => {},
-        flush() {
-            for (let i = 0; i < 100 && queue.length; i++) {
+        flush(maxBatches) {
+            const limit = maxBatches === undefined ? 100 : maxBatches;
+            for (let i = 0; i < limit && queue.length; i++) {
                 const batch = queue.splice(0);
                 for (const fn of batch) fn();
             }

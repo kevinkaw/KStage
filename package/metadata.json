@@ -8,7 +8,7 @@
             }
         ],
         "Category": "Window Management",
-        "Description": "KStage — a macOS-style Stage Manager: one group of windows on screen, the other groups as live thumbnails in an edge strip",
+        "Description": "A macOS-style stage manager",
         "Icon": "window-duplicate",
         "Id": "kstage",
         "License": "MIT",

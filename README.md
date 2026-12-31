@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="kstage-icon.svg" alt="KStage logo" width="180">
+  <img src="KStage-icon.svg" alt="KStage logo" width="180">
 </p>
 
 # KStage
@@ -27,8 +27,23 @@ Tested on KWin 6.8.4 · Plasma 6.8.4 · Qt 6.12 · Wayland.
 - Count badge label: `3 windows` or compact `3` (`WindowCountStyle`).
 - Grouped stacks fan toward the screen center; hover to fan out, click a card
   to focus that window.
-- Maximize/fullscreen overlap the strip; it hides to a 2 px handle and peeks
-  back on hover.
+- When the stage list grows too long for the output, the stage list becomes
+  scrollable (mouse wheel / touchpad anywhere over the strip) with a slim scroll
+  indicator. If the **Tiling layouts** tile is shown, it stays fixed at the top.
+- The **Tiling layouts** tile only appears while there is at least one
+  multi-window stage; otherwise it is hidden and the stage list uses the full
+  strip height, centred normally.
+- Newly opened windows are centred in the stage area (the work area beside the
+  strip, with the strip column reserved even while the strip is hidden), so
+  they sit away from the strip and never hide it; wide ones are fitted to that
+  area. Disable with `CenterNewWindows=false` to leave new windows at KWin's
+  own placement (Cascade mode always places its windows itself). Fullscreen windows overlap the strip, which hides to a 2 px handle and
+  peeks back on hover. With `MaximizedPolicy` 0 (shrink) or 1 (shift) maximized
+  and quick-tiled windows also reserve the full strip column; the default 2
+  leaves them alone and the strip slides away while covered. Existing
+  kept-clear windows keep a narrow 15 px edge margin. Tiled stages sit beside
+  the strip with a narrow gap to the visible strip edge (default 0 px),
+  adjustable with `StageStripGap`.
 
 ### Grouping & dragging
 - Same-app windows join one stage (`GroupByClass`).
@@ -38,8 +53,39 @@ Tested on KWin 6.8.4 · Plasma 6.8.4 · Qt 6.12 · Wayland.
 - Shortcuts: add active window to previous stage (`Meta+Alt+G`), split active
   window (`Meta+Alt+U`).
 - New windows join the current stage by default (`NewWindowPolicy=1`), so
-  opening a file from a file manager stays in the current stack.
-- Windows that open minimized get their own strip tile.
+  opening a file from a file manager stays in the current stack. This wins
+  over same-app grouping: e.g. Super+E opens Dolphin in the stage on screen
+  even if another stage already holds Dolphin windows.
+- When no stage is shown (all stages minimized or the desktop stashed), opening
+  an app gives it a fresh stage instead of auto-grouping it into a similar
+  app's tile in the strip. Windows that open minimized also get their own tile.
+- Optional stage layout (`StageLayout`): keep positions or cascade free
+  windows (tiling is chosen per stage from the strip panel). Cascade keeps
+  window sizes, centres the first window in the work area beside the strip (so
+  it is not precisely screen-centred and does not hide the strip), steps newly
+  opened or moved windows 64 px diagonally forward in front so each window is
+  easy to grab, and leaves the stack alone when switching stages.
+- Tiling layouts in Tile mode: a **Tiling layouts** tile at the top of the
+  strip opens a panel beside the strip (it never covers the strip) with
+  built-in grids (Grid, Columns, Rows, Main + stack) and saved custom layouts.
+  Pick a layout to snap the **current stage's** windows into it; other stages
+  keep their own arrangement and layout mode. A stage with a single window is
+  centred at 75% of the work area rather than stretched to fill it.
+  **Untile** reverts the current stage to Cascade and restores each window's
+  original (pre-tile) size before re-centring it; **Save current layout** stores
+  the stage's present arrangement as a reusable custom layout. Tiled windows
+  stay clear of the strip with only a narrow gap to it, including a lone window
+  centred at 75% of the remaining work area.
+  Custom layouts can be renamed or deleted from the panel, and layout options
+  can be reordered by dragging them; the order and selected layout persist in
+  `~/.config/kstagerc`.
+- Snap windows while tiled: drag a window over the layout and the target cell
+  highlights; drop it to snap it there while the displaced window swaps into
+  the old cell. Dropping outside the work area leaves the window free.
+- Auto-adjust tiled windows (`TileAutoAdjust`, default on): drag the gap
+  (gutter) between tiled windows, or resize a tiled window edge, and the
+  neighbouring windows adjust automatically so the layout keeps fitting with
+  no overlaps. Turn it off to resize tiles individually.
 
 ### Minimize, restore, focus
 - Minimize the shown window → its stage goes to the strip and the next stage
@@ -50,7 +96,8 @@ Tested on KWin 6.8.4 · Plasma 6.8.4 · Qt 6.12 · Wayland.
   is visible.
 - Alt+Tab / taskbar / notification focus auto-switches stages
   (`AutoSwitchOnFocus`).
-- Click the desktop → stash the shown stage in the strip.
+- Click the desktop → stash the shown stage in the strip. This also works on
+  the desktop visible behind the transparent padding of the strip.
 - Fixed-size and always-on-top windows float above every stage
   (`FloatFixedSizeWindows`).
 
@@ -107,16 +154,20 @@ button). Stored in `kwinrc` under `[Script-kstage]`.
 | Key | Default | Description |
 |---|---|---|
 | `StripWidth` | 180 | Strip width in px (80–600). |
+| `StageStripGap` | 0 | Gap in px between tiled windows and the visible strip edge (0–100). |
 | `StripPosition` | 0 | `0` = left edge, `1` = right edge. |
 | `TileRotation` | 25 | Tile tilt in degrees (0–60, `0` = flat). |
 | `TileShadow` | 0 | Dark matte behind tiles in % (0 = none). |
 | `WindowCountStyle` | 0 | Badge: `0` = `3 windows`, `1` = `3`. |
-| `NewWindowPolicy` | 1 | `1` = join current stage, `0` = new stage takes over. |
+| `NewWindowPolicy` | 1 | `1` = join the current stage (takes precedence over same-app grouping), `0` = join the app's existing stage or open as a new stage. |
+| `StageLayout` | 0 | Default auto-arrange mode for the shown stage: `0` = keep positions, `1` = cascade, `2` = tile. StageLayout option in Settings offers `0` = keep positions or `1` = cascade; tiling is chosen per stage from the strip's Tiling layouts panel. Cascade preserves each window's size, centres the first window in the work area beside the strip (not on the full screen, so it does not hide the strip), places newly opened or moved windows in the next cascade slot with a 64 px diagonal step (in front), and never resets on stage switches. Tile re-tiles when membership changes; manual moves survive normal switching. Picking a layout or **Untile** in the strip's Tiling layouts panel overrides this per stage and applies only to the current stage; saved custom layouts, their order, and the selected layout persist in `~/.config/kstagerc`. |
 | `MaxVisibleStages` | 6 | Max thumbnails shown in the strip (1–20). |
 | `HidingStrategy` | 0 | `0` = minimize inactive stages, `1` = hidden virtual desktop. |
 | `AutoSwitchOnFocus` | true | Switch stage when a hidden window gets focus. |
-| `MaximizedPolicy` | 2 | `0` = shrink, `1` = shift, `2` = leave alone (slide away/peek). |
-| `KeepWindowsClear` | true | Move newly opened normal windows clear of the strip. |
+| `MaximizedPolicy` | 2 | Maximized/quick-tiled windows: `0` = shrink into the stage area beside the strip, `1` = shift past the strip keeping size, `2` = leave alone (strip slides away/peeks). |
+| `TileAutoAdjust` | true | Auto-adjust neighbouring tiled windows when resizing a tiled edge or dragging the gap between tiles; off allows free individual resizing/overlap. |
+| `CenterNewWindows` | true | Centre newly opened windows in the stage area beside the strip, reserving the strip column even when the strip is hidden. |
+| `KeepWindowsClear` | true | Keep windows clear of the strip: new windows open centred in the area beside the strip (wide ones are fitted or aligned so they do not hide it), tiled stages sit `StageStripGap` away from the visible strip edge, and existing other windows keep a narrow 15 px edge reserve (the strip overlays the rest and slides away). |
 | `GroupByClass` | true | Group windows of the same application. |
 | `FloatFixedSizeWindows` | true | Float fixed-size / always-on-top windows above stages. |
 | `PersistGroups` | false | Save grouped app classes to `~/.config/kstagerc`. |
@@ -137,7 +188,18 @@ Rebind in *System Settings → Shortcuts → KWin* (listed as *KStage: …*).
 ## Mouse usage
 
 - **Click** a strip tile → switch to that stage.
+- **Wheel** anywhere over a long strip → scroll the stage list, whether or not
+  a grouped tile is fanned out; the layouts tile, when shown, stays fixed at the
+  top.
 - **Hover** a grouped tile → fan out its windows; click a card to focus it.
+- **Hover** the **Tiling layouts** tile at the top of the strip → open the
+  tiling layout panel beside the strip. Click a layout to tile the current
+  stage, drag a layout row to reorder it, click **Untile** to revert the
+  current stage to Cascade, or **Save current layout** to keep its current
+  arrangement. Saved custom layouts show rename (✎) and delete (✕) buttons in
+  the panel.
+- **Drag** a window in Tile mode near a grid cell → the cell highlights; drop
+  to snap the window into that cell (the window already there swaps cells).
 - **Drag** a tile/card:
   - onto the shown desktop → merge into the active stage
   - onto another strip tile → group into that stack
@@ -176,6 +238,9 @@ package/                    KPackage installed by kpackagetool6
         ├── main.qml        entry point: config, shortcuts, strips
         ├── Strip.qml       edge strip window for one output
         ├── StageTile.qml   stacked live thumbnails, drag/click
+        ├── TilingLayoutsTile.qml  fixed top tile opening the layout panel
+        ├── TilingPanel.qml        layout options, reorder, rename/delete, Untile, save
+        ├── LayoutNameDialog.qml   focusable rename dialog for custom layouts
         └── config.ui       settings page
 tests/                      fakes + unit tests (Qt QML runtime)
 tools/nested-session.sh     isolated nested KWin tests
@@ -185,7 +250,7 @@ scripts/install.sh, uninstall.sh
 ## Testing
 
 ```sh
-# unit tests (560 assertions)
+# unit tests (848 assertions)
 QT_QPA_PLATFORM=offscreen qml6 tests/run-tests.qml
 
 # nested KWin suites (isolated, never touches your session)

@@ -44,6 +44,8 @@ Item {
     signal dragStarted(point scenePos, var win)
     signal dragMoved(point scenePos)
     signal dragFinished(point scenePos)
+    // Wheel over a tile scrolls the stage list (positive = toward the top).
+    signal wheelScrolled(real contentDelta)
 
     onCurrentChanged: if (current) stage = current
 
@@ -231,6 +233,7 @@ Item {
                         anchors.rightMargin: 6
                         anchors.verticalCenter: parent.verticalCenter
                         text: card.title
+                        textFormat: Text.PlainText
                         color: "white"
                         font.pixelSize: 10
                         elide: Text.ElideRight
@@ -371,6 +374,13 @@ Item {
                 dragging = false;
                 tile.dragFinished(Qt.point(-1, -1));
             }
+        }
+        onWheel: wheel => {
+            const dy = wheel.pixelDelta.y !== 0
+                ? wheel.pixelDelta.y
+                : wheel.angleDelta.y / 2;
+            tile.wheelScrolled(-dy);
+            wheel.accepted = true;
         }
     }
 }
