@@ -13,7 +13,7 @@ Tested on KWin 6.8.4 · Plasma 6.8.4 · Qt 6.12 · Wayland.
 
 ## Demo
 
-▶ [Watch the demo video](documentation/video/KStage_Demo_LowRes.mp4)
+▶ [Watch the demo video](documentation/video/KStage_DemoVideo2_LowRes.mp4)
 
 ## Features
 
