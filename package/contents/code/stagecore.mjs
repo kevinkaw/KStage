@@ -2538,13 +2538,26 @@ export class StageManager {
         if (!st || this.stages.get(st.id) !== st) return false;
         let minD = -Infinity, maxD = Infinity;
         const rects0 = drag.rects;
+        // One window (e.g. Main + stack's main window) can border several
+        // neighbours in the same gutter; adjust each window only once.
+        const sideA = new Set();
+        const sideB = new Set();
         for (const p of drag.pairs) {
+            sideA.add(p.a);
+            sideB.add(p.b);
+        }
+        for (const a of sideA) {
             if (drag.orientation === "vertical") {
-                maxD = Math.min(maxD, rects0[p.b].width - TILE_MIN_SIZE);
-                minD = Math.max(minD, -(rects0[p.a].width - TILE_MIN_SIZE));
+                minD = Math.max(minD, -(rects0[a].width - TILE_MIN_SIZE));
             } else {
-                maxD = Math.min(maxD, rects0[p.b].height - TILE_MIN_SIZE);
-                minD = Math.max(minD, -(rects0[p.a].height - TILE_MIN_SIZE));
+                minD = Math.max(minD, -(rects0[a].height - TILE_MIN_SIZE));
+            }
+        }
+        for (const b of sideB) {
+            if (drag.orientation === "vertical") {
+                maxD = Math.min(maxD, rects0[b].width - TILE_MIN_SIZE);
+            } else {
+                maxD = Math.min(maxD, rects0[b].height - TILE_MIN_SIZE);
             }
         }
         let d = Number(delta);
@@ -2552,15 +2565,17 @@ export class StageManager {
         d = Math.max(minD, Math.min(maxD, d));
         d = Math.round(d);
         const rects = rects0.map(r => ({ x: r.x, y: r.y, width: r.width, height: r.height }));
-        for (const p of drag.pairs) {
+        for (const a of sideA) {
+            if (drag.orientation === "vertical") rects[a].width += d;
+            else rects[a].height += d;
+        }
+        for (const b of sideB) {
             if (drag.orientation === "vertical") {
-                rects[p.a].width += d;
-                rects[p.b].x += d;
-                rects[p.b].width -= d;
+                rects[b].x += d;
+                rects[b].width -= d;
             } else {
-                rects[p.a].height += d;
-                rects[p.b].y += d;
-                rects[p.b].height -= d;
+                rects[b].y += d;
+                rects[b].height -= d;
             }
         }
         this.applyTileRects(st, drag.wins, rects);

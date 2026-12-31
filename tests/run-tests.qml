@@ -1079,6 +1079,22 @@ QtObject {
             "horizontal gutter keeps gap");
         r.sm.endTilingGutterDrag("DP-1");
 
+        // Main + stack: the main window borders both stacked windows in the
+        // same vertical gutter and must move/resize only once.
+        check(r.sm.selectTilingLayout("main-left", "DP-1"), "select main + stack");
+        r.flush();
+        geomIs(a.frameGeometry, 166, 12, 1072, 1056, "main window initial");
+        geomIs(b.frameGeometry, 1250, 12, 658, 344, "stack top initial");
+        geomIs(c.frameGeometry, 1250, 368, 658, 344, "stack middle initial");
+        const mv = r.sm.tilingGutters("DP-1").find(g => g.orientation === "vertical");
+        check(!!mv, "main + stack vertical gutter exists");
+        check(r.sm.beginTilingGutterDrag("DP-1", mv.id), "start main + stack gutter drag");
+        check(r.sm.adjustTilingGutter("DP-1", mv.id, 100), "drag main + stack gutter");
+        geomIs(a.frameGeometry, 166, 12, 1172, 1056, "main window widens once by 100");
+        geomIs(b.frameGeometry, 1350, 12, 558, 344, "stack top shrinks once by 100");
+        geomIs(c.frameGeometry, 1350, 368, 558, 344, "stack middle shrinks once by 100");
+        r.sm.endTilingGutterDrag("DP-1");
+
         // A new named layout resets the manual cells.
         check(r.sm.selectTilingLayout("columns", "DP-1"), "select fresh layout after manual cells");
         r.flush();

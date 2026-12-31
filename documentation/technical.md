@@ -143,7 +143,7 @@ scripts/install.sh, uninstall.sh
 ## Testing
 
 ```sh
-# unit tests (928 assertions)
+# unit tests (938 assertions)
 QT_QPA_PLATFORM=offscreen qml6 tests/run-tests.qml
 
 # nested KWin suites (isolated, never touches your session)
