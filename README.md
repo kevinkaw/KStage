@@ -227,6 +227,8 @@ are left alone.
   - Snapshot data from the manager; show live `WindowThumbnail`s.
   - Tiles cover-crop thumbnails to a uniform card size with rounded corners.
   - Strip slides away when covered and peeks at the 2 px edge handle.
+- `TileGutter.qml`: small transparent drag handles over the gaps between tiled
+  windows for resizing neighbouring tiles.
 
 ```
 package/                    KPackage installed by kpackagetool6
@@ -241,6 +243,7 @@ package/                    KPackage installed by kpackagetool6
         ├── TilingLayoutsTile.qml  fixed top tile opening the layout panel
         ├── TilingPanel.qml        layout options, reorder, rename/delete, Untile, save
         ├── LayoutNameDialog.qml   focusable rename dialog for custom layouts
+        ├── TileGutter.qml         draggable gap handles between tiled windows
         └── config.ui       settings page
 tests/                      fakes + unit tests (Qt QML runtime)
 tools/nested-session.sh     isolated nested KWin tests
@@ -250,7 +253,7 @@ scripts/install.sh, uninstall.sh
 ## Testing
 
 ```sh
-# unit tests (848 assertions)
+# unit tests (928 assertions)
 QT_QPA_PLATFORM=offscreen qml6 tests/run-tests.qml
 
 # nested KWin suites (isolated, never touches your session)
